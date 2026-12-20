@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0B0E14" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>台灣公共運輸模擬器</title>
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="icons/icon.svg" />
+  <link rel="apple-touch-icon" href="icons/icon-192.png" />
+  <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" />
+  <link rel="stylesheet" href="css/style.css?v=53" />
+  <script defer src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+  <script defer src="js/config.js?v=53"></script>
+  <script defer src="js/storage.js?v=53"></script>
+  <script defer src="js/grid.js?v=53"></script>
+  <script defer src="js/osm.js?v=53"></script>
+  <script defer src="js/router.js?v=53"></script>
+  <script defer src="js/demand.js?v=53"></script>
+  <script defer src="js/feedback.js?v=53"></script>
+  <script defer src="js/fleet.js?v=53"></script>
+  <script defer src="js/depot.js?v=53"></script>
+  <script defer src="js/schedule.js?v=53"></script>
+  <script defer src="js/simulation.js?v=53"></script>
+  <script defer src="js/renderer.js?v=53"></script>
+  <script defer src="js/ui.js?v=53"></script>
+  <script defer src="js/main.js?v=53"></script>
+</head>
+<body>
+  <div id="app">
+    <!-- MapLibre Base Map -->
+    <div id="map"></div>
+    <!-- Single High-Performance Overlay Canvas -->
+    <canvas id="game-canvas"></canvas>
+
+    <!-- Top HUD -->
+    <header id="top-hud" class="glass hidden">
+      <div class="hud-left">
+        <button id="btn-switch-city" class="hud-chip-btn" title="切換城市">
+          <span class="dot-live"></span>
+          <span id="hud-city-name">台北</span>
+        </button>
+        <div class="hud-stat">
+          <span class="hud-label">資金</span>
+          <span id="hud-money" class="hud-val">$150,000</span>
+        </div>
+        <div class="hud-stat hide-xs" id="hud-net-btn" style="cursor:pointer" title="點擊查看詳細收支">
+          <span class="hud-label">今日收支</span>
+          <span id="hud-net" class="hud-val neutral">$0</span>
+        </div>
+      </div>
+
+      <div class="hud-center">
+        <div class="hud-time-wrap">
+          <span id="hud-time">Day 1 07:00</span>
+          <span id="hud-period" class="period-badge morning">早高峰</span>
+        </div>
+        <div class="speed-controls" role="group" aria-label="模擬速度">
+          <button class="speed-btn" data-speed="0" title="暫停">⏸</button>
+          <button class="speed-btn active" data-speed="1" title="1x">1x</button>
+          <button class="speed-btn" data-speed="2" title="2x">2x</button>
+          <button class="speed-btn" data-speed="4" title="4x">4x</button>
+          <button class="speed-btn" data-speed="8" title="8x">8x</button>
+        </div>
+      </div>
+
+      <div class="hud-right">
+        <button id="btn-hud-demand" class="hud-chip-btn mobile-collapse" title="切換需求遮罩檢視 (D)">🔥 <span class="hide-xs">需求</span></button>
+        <button id="btn-underground" class="hud-chip-btn mobile-collapse" title="切換地面／地下層（地鐵）視角 (U)">🚇 <span class="hide-xs">地下層</span></button>
+        <button id="btn-feedback" class="hud-chip-btn mobile-collapse" title="滿意度與乘客回饋 (E)">💬 <span class="hide-xs">評價</span></button>
+        <button id="btn-missions" class="hud-chip-btn mobile-collapse" title="城市任務與評級 (V)">🏆 <span class="hide-xs">任務</span></button>
+        <button id="btn-finance" class="hud-chip-btn mobile-collapse" title="詳細收支報表 (F)">💰 <span class="hide-xs">收支</span></button>
+        <button id="btn-garage" class="hud-chip-btn mobile-collapse" title="車庫與購車中心 (G)">🏢 <span class="hide-xs">車庫</span></button>
+        <button id="btn-routes" class="hud-chip-btn mobile-collapse" title="路線總覽與預覽 (R)">📋 <span class="hide-xs">路線</span></button>
+        <button id="btn-sandbox" class="hud-chip-btn sandbox-btn mobile-collapse" title="切換無限金錢（沙盒）模式">∞ 沙盒</button>
+        <button id="btn-power-mode" class="hud-chip-btn mobile-collapse" title="切換低耗能／普通渲染模式">⚡ <span class="hide-xs">普通</span></button>
+        <button id="btn-shortcuts" class="hud-icon-btn mobile-collapse" title="鍵盤快捷鍵 (H / ?)">⌨️</button>
+        <button id="btn-undo" class="hud-icon-btn" title="復原上一步 (Ctrl+Z)">↩️</button>
+        <button id="btn-save" class="hud-icon-btn" title="存檔與設定 (Ctrl+S)">💾</button>
+        <button id="btn-mobile-menu" class="hud-icon-btn mobile-only" title="更多功能" aria-label="更多功能">☰</button>
+      </div>
+    </header>
+
+    <!-- Mobile Overflow Menu Drawer -->
+    <div id="mobile-menu-drawer" class="glass hidden" aria-label="行動選單">
+      <div class="mobile-menu-grid">
+        <button class="mobile-menu-btn" data-action="demand">🔥<span>需求</span></button>
+        <button class="mobile-menu-btn" data-action="underground">🚇<span>地下層</span></button>
+        <button class="mobile-menu-btn" data-action="routes">📋<span>路線</span></button>
+        <button class="mobile-menu-btn" data-action="garage">🏢<span>車庫</span></button>
+        <button class="mobile-menu-btn" data-action="finance">💰<span>收支</span></button>
+        <button class="mobile-menu-btn" data-action="missions">🏆<span>任務</span></button>
+        <button class="mobile-menu-btn" data-action="feedback">💬<span>評價</span></button>
+        <button class="mobile-menu-btn" data-action="sandbox">∞<span>沙盒</span></button>
+        <button class="mobile-menu-btn" data-action="power" id="mobile-btn-power">⚡<span>普通模式</span></button>
+        <button class="mobile-menu-btn" data-action="save-panel">💾<span>存檔/匯出</span></button>
+        <button class="mobile-menu-btn" data-action="import">📥<span>匯入存檔</span></button>
+        <button class="mobile-menu-btn" data-action="undo">↩️<span>復原</span></button>
+      </div>
+    </div>
+    <input type="file" id="import-save-file" accept=".json,application/json" class="hidden" />
+
+    <!-- Status / Loading Toast -->
+    <div id="loading-toast" class="glass hidden">
+      <span class="spinner"></span>
+      <span id="loading-text">正在載入真實路網與車站...</span>
+    </div>
+
+    <!-- Brief Notification Banner -->
+    <div id="alert-toast" class="glass hidden"></div>
+
+    <!-- Demand Heatmap Legend -->
+    <div id="demand-legend" class="glass hidden">🔵 住宅區 &nbsp; 🟠 商辦區 &nbsp; 🟣 熱門地標</div>
+
+    <!-- Context / Inspector Drawer -->
+    <aside id="inspector-panel" class="glass hidden">
+      <div class="inspector-header">
+        <h3 id="inspector-title">資訊面板</h3>
+        <button id="inspector-close" class="icon-close" aria-label="關閉">✕</button>
+      </div>
+      <div id="inspector-body"></div>
+    </aside>
+
+    <!-- Bottom Action Dock -->
+    <nav id="bottom-dock" class="glass hidden" aria-label="建造工具列">
+      <button class="tool-btn active" data-tool="inspect">
+        <span class="tool-icon">🔍</span>
+        <span class="tool-text">檢視</span>
+      </button>
+      <button class="tool-btn" data-tool="place-bus-stop" title="建造公車站 ($2,000)">
+        <span class="tool-icon">🚏</span>
+        <span class="tool-text">公車站 $2k</span>
+      </button>
+      <button class="tool-btn" data-tool="place-tram-stop" title="建造輕軌站 ($8,000)">
+        <span class="tool-icon">🚋</span>
+        <span class="tool-text">輕軌站 $8k</span>
+      </button>
+      <button class="tool-btn" data-tool="place-metro-stop" title="建造地鐵站 ($25,000)">
+        <span class="tool-icon">🚇</span>
+        <span class="tool-text">地鐵站 $25k</span>
+      </button>
+      <button class="tool-btn" data-tool="draw-bus-line">
+        <span class="tool-icon">🚌</span>
+        <span class="tool-text">公車線</span>
+      </button>
+      <button class="tool-btn" data-tool="draw-tram-line">
+        <span class="tool-icon">🚃</span>
+        <span class="tool-text">輕軌線</span>
+      </button>
+      <button class="tool-btn" data-tool="draw-metro-line">
+        <span class="tool-icon">🛤️</span>
+        <span class="tool-text">地鐵線</span>
+      </button>
+      <button class="tool-btn" id="btn-toggle-demand" data-tool="toggle-demand">
+        <span class="tool-icon">🔥</span>
+        <span class="tool-text">人流熱區</span>
+      </button>
+      <button class="tool-btn" data-tool="unlock-mode">
+        <span class="tool-icon">🗺️</span>
+        <span class="tool-text">解鎖區塊</span>
+      </button>
+    </nav>
+
+    <!-- City Picker Modal -->
+    <div id="city-modal" class="modal-backdrop">
+      <div class="modal-card glass">
+        <div class="modal-header">
+          <div>
+            <h1>台灣公共運輸模擬器</h1>
+            <p class="subtitle">選擇一座台灣城市，從真實路網與車站打造你的運輸帝國</p>
+          </div>
+          <div class="modal-header-actions">
+            <button id="btn-import-save-modal" class="secondary-btn">📥 匯入存檔</button>
+            <button id="btn-resume-save" class="primary-btn hidden">繼續上次進度</button>
+          </div>
+        </div>
+
+        <div class="search-row">
+          <input id="city-search-input" type="text" placeholder="搜尋台灣鄉鎮市區（例：淡水、羅東、嘉義、鹿港）" />
+          <button id="city-search-btn" class="secondary-btn">搜尋</button>
+        </div>
+        <div id="city-search-results" class="search-results hidden"></div>
+
+        <div class="section-title">熱門起點城市</div>
+        <div id="preset-cities" class="city-grid"></div>
+
+        <div class="modal-footer-tips">
+          <span>💡 <strong>公車</strong>：貼合真實道路，可拖曳路線節點改道</span>
+          <span>💡 <strong>地鐵</strong>：直線出站，拖曳中點可拉出平滑彎道</span>
+          <span>💡 <strong>現實車站</strong>：建站時可點擊半透明真實站牌直接啟用</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>
