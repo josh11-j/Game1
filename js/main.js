@@ -42,6 +42,10 @@ window.TransitSim = window.TransitSim || {};
       return;
     }
     const saveObj = Simulation.saveCurrentGame();
+    if (!saveObj || typeof saveObj !== 'object') {
+      UI.showAlert('匯出失敗：無法產生有效存檔資料');
+      return;
+    }
     const json = Storage.exportSaveJson(saveObj);
     const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
     const url = URL.createObjectURL(blob);
@@ -510,6 +514,7 @@ window.TransitSim = window.TransitSim || {};
           hasBusLane: Boolean(l.hasBusLane),
           autoSpaceDispatch: l.autoSpaceDispatch !== false,
           turnaroundStationId: l.turnaroundStationId || null,
+          preferredModelId: l.preferredModelId || null,
           schedule: l.schedule || (window.TransitSim.Schedule ? window.TransitSim.Schedule.createDefaultSchedule(l.vehicleCount || 1) : null),
           passengersCarried: l.passengersCarried || 0,
           revenue: l.revenue || 0,

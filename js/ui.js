@@ -262,17 +262,56 @@ window.TransitSim.UI = (() => {
           ? '💡 地鐵預設直線出站，拖曳中點「+」可拉出平滑彎道。'
           : '💡 拖曳路線上的白色圓點或「+」節點，可自由決定改走哪條道路。'}
       </div>
-      <div class="insp-row">
-        <span id="line-dispatch-label">${isAutoSched ? `調用車輛上限（在線 ${vehicles.length} / 庫存 ${idleCount}）` : `派車（車庫閒置 ${idleCount} 輛）`}</span>
-        <div class="ctrl-group">
-          <button id="btn-v-minus" class="mini-btn" title="${isAutoSched ? '調低車輛上限' : '召回車庫'}">-</button>
-          <strong id="line-dispatch-count">${isAutoSched ? schedInfo.maxVehicles : vehicles.length}</strong>
-          <button id="btn-v-plus" class="mini-btn" title="${isAutoSched ? '調高車輛上限' : '從車庫派車'}">+</button>
+      <div class="list-card" style="margin-bottom:8px;padding:8px 10px;">
+        <div class="list-card-head" style="margin-bottom:6px;">
+          <strong>依車型調用車輛</strong>
+          <span style="font-size:11px;color:#94a3b8;">在線 ${vehicles.length} · 庫存 ${idleCount}</span>
         </div>
+        ${isAutoSched ? `
+          <div class="insp-row" style="margin-bottom:6px;">
+            <span id="line-dispatch-label">調用車輛上限（在線 ${vehicles.length} / 庫存 ${idleCount}）</span>
+            <div class="ctrl-group">
+              <button id="btn-v-minus" class="mini-btn" title="調低車輛上限">-</button>
+              <strong id="line-dispatch-count">${schedInfo.maxVehicles}</strong>
+              <button id="btn-v-plus" class="mini-btn" title="調高車輛上限">+</button>
+            </div>
+          </div>
+          <div class="insp-row" style="font-size:12px;margin-bottom:6px;">
+            <span>優先調用車型</span>
+            <select id="sel-pref-model" class="rename-input" style="max-width:170px;padding:3px 6px;font-size:12px;">
+              <option value="">不限車型（自動選擇）</option>
+              ${typeModels.map((m) => {
+                const mi = (fleet.byModel[m.id] && fleet.byModel[m.id].idle) || 0;
+                return `<option value="${m.id}" ${line.preferredModelId === m.id ? 'selected' : ''}>${escapeHtml(m.shortName)}（${m.capacity}人 · 庫存${mi}）</option>`;
+              }).join('')}
+            </select>
+          </div>
+        ` : ''}
+        ${typeModels.map((m) => {
+          const activeM = vehicles.filter((v) => v.modelId === m.id).length;
+          const idleM = (fleet.byModel[m.id] && fleet.byModel[m.id].idle) || 0;
+          if (isAutoSched) {
+            return `
+              <div class="insp-row" style="font-size:11.5px;padding:2px 0;color:#cbd5e1;">
+                <span>${escapeHtml(m.shortName)} <span style="color:#94a3b8;">(${m.capacity}人)</span></span>
+                <span>在線 ${activeM} / 庫存 ${idleM}</span>
+              </div>
+            `;
+          }
+          return `
+            <div class="insp-row" style="font-size:12px;padding:4px 0;border-top:1px solid rgba(148,163,184,0.12);">
+              <span>${escapeHtml(m.shortName)} <span style="color:#94a3b8;font-size:11px;">(${m.capacity}人 · 庫存 ${idleM})</span></span>
+              <div class="ctrl-group">
+                <button class="mini-btn btn-recall-model" data-model="${m.id}" ${activeM <= 0 ? 'disabled style="opacity:0.4"' : ''} title="召回 1 輛 ${escapeHtml(m.shortName)}">-</button>
+                <strong style="min-width:16px;text-align:center;">${activeM}</strong>
+                <button class="mini-btn btn-assign-model" data-model="${m.id}" ${idleM <= 0 ? 'disabled style="opacity:0.4"' : ''} title="加派 1 輛 ${escapeHtml(m.shortName)}">+</button>
+              </div>
+            </div>
+          `;
+        }).join('')}
+        ${vehicles.length > 0 || recallingCount > 0 ? `<div id="line-dispatch-meta" style="font-size:11px;color:#94a3b8;margin-top:4px;">平均車況 ${avgCond}%${deadheadCount ? ` · 出庫 ${deadheadCount}` : ''}${recallingCount ? ` · 收班/回庫 ${recallingCount}` : ''}</div>` : ''}
+        ${idleCount === 0 ? '<button id="btn-go-garage" class="secondary-btn btn-block" style="margin-top:6px;padding:6px 10px;font-size:12px;">🏢 前往車庫買車</button>' : ''}
       </div>
-      ${vehicles.length > 0 || recallingCount > 0 ? `<div id="line-dispatch-meta" style="font-size:11px;color:#94a3b8;margin:-2px 0 6px;">車型：${escapeHtml(modelSummary || '--')} · 平均車況 ${avgCond}%${deadheadCount ? ` · 出庫 ${deadheadCount}` : ''}${recallingCount ? ` · 收班/回庫 ${recallingCount}` : ''}</div>` : ''}
-      ${!isAutoSched && idleModelBtns.length > 1 ? `<div class="livery-pills" style="margin-bottom:6px;">${idleModelBtns.map((m) => `<button class="livery-pill btn-assign-model" data-model="${m.id}">+ ${m.shortName} (${fleet.byModel[m.id].idle})</button>`).join('')}</div>` : ''}
-      ${idleCount === 0 ? '<button id="btn-go-garage" class="secondary-btn btn-block" style="margin-bottom:8px;padding:6px 10px;font-size:12px;">🏢 前往車庫買車</button>' : ''}
       <div class="insp-row">
         <span>運行速度 (${effectiveKmh} km/h)</span>
         <div class="ctrl-group">
@@ -363,16 +402,29 @@ window.TransitSim.UI = (() => {
       showAlert(`已更名為「${res.line.name}」`);
       onRefresh();
     };
-    document.getElementById('btn-v-plus').onclick = () => {
-      if (isAutoSched) {
+    const vPlusBtn = document.getElementById('btn-v-plus');
+    if (vPlusBtn) {
+      vPlusBtn.onclick = () => {
         Simulation.setLineScheduleCap(line.id, (schedInfo.maxVehicles || 1) + 1);
         onRefresh();
-        return;
-      }
-      const res = Simulation.assignVehicleToLine(line.id);
-      if (!res.ok) showAlert(res.error);
-      onRefresh();
-    };
+      };
+    }
+    const vMinusBtn = document.getElementById('btn-v-minus');
+    if (vMinusBtn) {
+      vMinusBtn.onclick = () => {
+        Simulation.setLineScheduleCap(line.id, Math.max(1, (schedInfo.maxVehicles || 1) - 1));
+        onRefresh();
+      };
+    }
+    const prefModelSel = document.getElementById('sel-pref-model');
+    if (prefModelSel) {
+      prefModelSel.onchange = () => {
+        Simulation.setLinePreferredModel(line.id, prefModelSel.value || null);
+        const mName = prefModelSel.value ? Fleet.getModel(prefModelSel.value, line.type).shortName : '不限車型';
+        showAlert(`自動排班將優先調用：${mName}`);
+        onRefresh();
+      };
+    }
     els.inspectorBody.querySelectorAll('.btn-assign-model').forEach((btn) => {
       btn.onclick = () => {
         const res = Simulation.assignVehicleToLine(line.id, btn.dataset.model);
@@ -380,18 +432,14 @@ window.TransitSim.UI = (() => {
         onRefresh();
       };
     });
-    document.getElementById('btn-v-minus').onclick = () => {
-      if (isAutoSched) {
-        Simulation.setLineScheduleCap(line.id, Math.max(1, (schedInfo.maxVehicles || 1) - 1));
+    els.inspectorBody.querySelectorAll('.btn-recall-model').forEach((btn) => {
+      btn.onclick = () => {
+        const res = Simulation.recallVehicleFromLine(line.id, null, btn.dataset.model);
+        if (!res.ok) return showAlert(res.error || '目前沒有可召回的該車型車輛');
+        showAlert(res.pending ? '已排程召回 1 輛車，將於本趟跑完後返回場站' : '已取消發車並退回場站');
         onRefresh();
-        return;
-      }
-      if (vehicles.length <= 0) return showAlert('此路線目前沒有服役車輛');
-      const res = Simulation.recallVehicleFromLine(line.id);
-      if (!res.ok) return showAlert(res.error || '目前沒有可召回的車輛');
-      showAlert(res.pending ? '已排程召回 1 輛車，將於本趟跑完後返回場站' : '已取消發車並退回場站');
-      onRefresh();
-    };
+      };
+    });
     const goGarage = document.getElementById('btn-go-garage');
     if (goGarage && callbacks.onOpenGarage) {
       goGarage.onclick = callbacks.onOpenGarage;
@@ -597,7 +645,8 @@ window.TransitSim.UI = (() => {
       const cntEl = document.getElementById('line-dispatch-count');
       const lblEl = document.getElementById('line-dispatch-label');
       const curLine = Simulation.state.lines.find((l) => l.id === line.id);
-      if (!cntEl || !lblEl || !curLine) return clearPreviewTimer();
+      if (!curLine) return clearPreviewTimer();
+      if (!cntEl || !lblEl) return;
       const allV = Simulation.state.vehicles.filter((v) => v.lineId === curLine.id && v.status !== 'parked');
       const actV = allV.filter((v) => !v.pendingRecall && (v.status === 'in-service' || v.status === 'pulling-out'));
       const fl = Simulation.getFleetStats();

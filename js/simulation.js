@@ -656,6 +656,7 @@ window.TransitSim.Simulation = (() => {
       hasBusLane: false,
       autoSpaceDispatch: true,
       turnaroundStationId: validTurnaround,
+      preferredModelId: null,
       nextDepartureSimSec: 0,
       schedule: Schedule ? Schedule.createDefaultSchedule(1) : null,
       passengersCarried: 0,
@@ -1288,12 +1289,25 @@ window.TransitSim.Simulation = (() => {
     return { ok: true, vehicle: idle };
   }
 
-  function recallVehicleFromLine(lineId, vehicleId = null) {
+  function setLinePreferredModel(lineId, modelId) {
     const line = state.lines.find((l) => l.id === lineId);
-    const v = vehicleId
-      ? state.vehicles.find((item) => item.id === vehicleId && item.lineId === lineId && !item.pendingRecall)
-      : state.vehicles.find((item) => item.lineId === lineId && !item.pendingRecall && (item.status === 'in-service' || item.status === 'pulling-out'));
-    if (!v) return { ok: false, error: '沒有可召回的服役車輛' };
+    if (!line) return { ok: false, error: '找不到路線' };
+    line.preferredModelId = modelId || null;
+    return { ok: true, preferredModelId: line.preferredModelId };
+  }
+
+  function recallVehicleFromLine(lineId, vehicleId = null, preferredModelId = null) {
+    const line = state.lines.find((l) => l.id === lineId);
+    let v = null;
+    if (vehicleId) {
+      v = state.vehicles.find((item) => item.id === vehicleId && item.lineId === lineId && !item.pendingRecall);
+    } else if (preferredModelId) {
+      v = state.vehicles.find((item) => item.lineId === lineId && item.modelId === preferredModelId && !item.pendingRecall && item.status === 'pulling-out') ||
+          state.vehicles.find((item) => item.lineId === lineId && item.modelId === preferredModelId && !item.pendingRecall && item.status === 'in-service');
+    } else {
+      v = state.vehicles.find((item) => item.lineId === lineId && !item.pendingRecall && (item.status === 'in-service' || item.status === 'pulling-out'));
+    }
+    if (!v) return { ok: false, error: preferredModelId ? '此路線目前沒有該車型可召回' : '沒有可召回的服役車輛' };
     const res = requestRecallVehicle(v);
     if (res.ok) {
       v.scheduledStandbyLineId = null;
@@ -1485,23 +1499,53 @@ window.TransitSim.Simulation = (() => {
     state.transferPairs = transferPairs;
     state.activeStationIds = activeIds;
 
+    // Exact 0-transfer + 1-transfer boardable reachability matching handleStationStop (no hop-0 walk-to-other-station ghosts)
+    const linesByStation = new Map();
+    for (const line of state.lines) {
+      for (const sid of line.stationIds) {
+        if (!linesByStation.has(sid)) linesByStation.set(sid, []);
+        const arr = linesByStation.get(sid);
+        if (!arr.includes(line)) arr.push(line);
+      }
+    }
+
     const reach = new Map();
     for (const sid of activeIds) {
-      const visited = new Set([sid]);
-      const queue = [sid];
-      while (queue.length > 0) {
-        const cur = queue.shift();
-        for (const nxt of adj.get(cur) || []) {
-          if (!visited.has(nxt)) {
-            visited.add(nxt);
-            queue.push(nxt);
+      const reachable = new Set();
+      const selfTransferSet = new Set([sid, ...(transferPairs.get(sid) || [])]);
+      const servingLines = linesByStation.get(sid) || [];
+      for (const l1 of servingLines) {
+        for (const d of l1.stationIds) {
+          if (d !== sid && !selfTransferSet.has(d)) reachable.add(d);
+        }
+        for (const mid of l1.stationIds) {
+          if (mid === sid) continue;
+          const cands = [mid, ...(transferPairs.get(mid) || [])];
+          for (const tp of cands) {
+            const tLines = linesByStation.get(tp) || [];
+            for (const l2 of tLines) {
+              if (l2.id === l1.id) continue;
+              for (const d of l2.stationIds) {
+                if (!selfTransferSet.has(d)) reachable.add(d);
+              }
+            }
           }
         }
       }
-      visited.delete(sid);
-      reach.set(sid, visited);
+      reach.set(sid, reachable);
     }
     state.stationReachability = reach;
+
+    // Prune any stranded passengers whose destinations are no longer boardable from this station
+    for (const st of state.stations) {
+      if (!st.waiting || st.waiting.length === 0) continue;
+      const r = reach.get(st.id);
+      if (!r || r.size === 0) {
+        st.waiting = [];
+      } else {
+        st.waiting = st.waiting.filter((p) => r.has(p.destStationId));
+      }
+    }
     if (window.TransitSim.Depot) window.TransitSim.Depot.clearPathCache();
     if (window.TransitSim.Demand && window.TransitSim.Demand.buildStationDemandProfiles) {
       state.stationProfiles = window.TransitSim.Demand.buildStationDemandProfiles(state.stations, state.demandNodes);
@@ -1814,7 +1858,7 @@ window.TransitSim.Simulation = (() => {
           }
           v.direction = v.direction === 1 ? -1 : 1;
           v.progressMeters = 0;
-          v.lastStationIdx = -1;
+          v.lastStationIdx = v.direction === -1 ? (line.stationIds.length - 1) : 0;
         }
 
         const sampleGeom = v.direction === -1 ? line.geometry.returnGeom : line.geometry;
@@ -2097,6 +2141,20 @@ window.TransitSim.Simulation = (() => {
 
       if (chosenLine) {
         record(chosenLine, chosenTargetId);
+      } else {
+        const key = '__unrouted__';
+        if (!buckets.has(key)) {
+          buckets.set(key, {
+            lineId: null,
+            lineName: '其他／無法抵達',
+            lineColor: '#64748b',
+            dir: 1,
+            dirLabel: '請重新規劃轉乘路線',
+            terminalName: '',
+            count: 0
+          });
+        }
+        buckets.get(key).count += 1;
       }
     }
 
@@ -2166,6 +2224,11 @@ window.TransitSim.Simulation = (() => {
     const stillWaiting = [];
     const { Feedback } = window.TransitSim;
     const isLoop = isLoopLine(line);
+    let boardDir = vehicle.direction;
+    if (!isLoop) {
+      if (stationIdx === 0) boardDir = 1;
+      else if (stationIdx === line.stationIds.length - 1) boardDir = -1;
+    }
     for (const pax of station.waiting) {
       // Drop passengers who are already at their destination
       if (pax.destStationId === stationId) continue;
@@ -2177,12 +2240,12 @@ window.TransitSim.Simulation = (() => {
           if (isLoop && destIdx === stationIdx) {
             destIdx = line.stationIds.indexOf(pax.destStationId, stationIdx + 1);
           }
-          shouldBoard = willVehicleReachTarget(line, stationIdx, destIdx, vehicle.direction);
+          shouldBoard = willVehicleReachTarget(line, stationIdx, destIdx, boardDir);
         } else if (!pax.transferred) {
           for (let midIdx = 0; midIdx < line.stationIds.length; midIdx++) {
             const midId = line.stationIds[midIdx];
             if (midId === stationId) continue;
-            if (!willVehicleReachTarget(line, stationIdx, midIdx, vehicle.direction)) continue;
+            if (!willVehicleReachTarget(line, stationIdx, midIdx, boardDir)) continue;
             const cands = [midId, ...(state.transferPairs.get(midId) || [])];
             const hasConn = state.lines.some((l2) =>
               l2.id !== line.id && l2.stationIds.includes(pax.destStationId) && cands.some((cid) => l2.stationIds.includes(cid))
@@ -2303,6 +2366,7 @@ window.TransitSim.Simulation = (() => {
         hasBusLane: Boolean(l.hasBusLane),
         autoSpaceDispatch: l.autoSpaceDispatch !== false,
         turnaroundStationId: l.turnaroundStationId || null,
+        preferredModelId: l.preferredModelId || null,
         schedule: l.schedule || null,
         passengersCarried: l.passengersCarried,
         revenue: l.revenue,
@@ -2311,7 +2375,8 @@ window.TransitSim.Simulation = (() => {
         vehicleCount: state.vehicles.filter((v) => v.lineId === l.id).length
       }))
     };
-    return window.TransitSim.Storage.saveGame(payload);
+    window.TransitSim.Storage.saveGame(payload);
+    return payload;
   }
 
   return {
@@ -2350,6 +2415,7 @@ window.TransitSim.Simulation = (() => {
     getFleetStats,
     assignVehicleToLine,
     recallVehicleFromLine,
+    setLinePreferredModel,
     setGlobalVehicleSpeed,
     setLineSpeed,
     toggleAutoSpaceDispatch,

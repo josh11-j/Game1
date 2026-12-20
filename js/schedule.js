@@ -123,13 +123,19 @@ window.TransitSim.Schedule = (() => {
         const dp = (state.depots || []).find((d) => d.id === v.depotId);
         return Depot.canDepotReachLine(state, dp, line);
       };
-      let candidate = state.vehicles.find(
-        (v) => v.type === line.type && v.status === 'parked' && !v.lineId && v.scheduledStandbyLineId === line.id && canReach(v)
-      );
-      if (!candidate) {
-        candidate = state.vehicles.find(
-          (v) => v.type === line.type && v.status === 'parked' && !v.lineId && !v.scheduledStandbyLineId && canReach(v)
+      // Prefer the line's chosen preferredModelId first, then standby vehicles, then any reachable parked vehicle
+      const prefModel = line.preferredModelId || null;
+      const findCand = (matchModel) => {
+        const modelOk = (v) => !matchModel || v.modelId === matchModel;
+        return state.vehicles.find(
+          (v) => v.type === line.type && modelOk(v) && v.status === 'parked' && !v.lineId && v.scheduledStandbyLineId === line.id && canReach(v)
+        ) || state.vehicles.find(
+          (v) => v.type === line.type && modelOk(v) && v.status === 'parked' && !v.lineId && !v.scheduledStandbyLineId && canReach(v)
         );
+      };
+      let candidate = prefModel ? findCand(prefModel) : null;
+      if (!candidate) {
+        candidate = findCand(null);
       }
       if (candidate && hooks && hooks.dispatchVehicle) {
         hooks.dispatchVehicle(candidate, line);

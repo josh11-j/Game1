@@ -112,9 +112,47 @@ window.TransitSim.Renderer = (() => {
     return handles;
   }
 
+  function drawCurvedArrow(x1, y1, x2, y2, color, lineWidth = 2, alpha = 0.7) {
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const dist = Math.hypot(dx, dy);
+    if (dist < 18) return;
+
+    const mx = (x1 + x2) * 0.5;
+    const my = (y1 + y2) * 0.5;
+    const curve = Math.min(38, dist * 0.16);
+    const nx = -dy / dist;
+    const ny = dx / dist;
+    const cx = mx + nx * curve;
+    const cy = my + ny * curve;
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.lineWidth = lineWidth;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.quadraticCurveTo(cx, cy, x2, y2);
+    ctx.stroke();
+
+    // Tangent at t = 1 pointing from control point (cx, cy) toward (x2, y2)
+    const ang = Math.atan2(y2 - cy, x2 - cx);
+    const headLen = Math.max(7, lineWidth * 3.1);
+    ctx.beginPath();
+    ctx.moveTo(x2, y2);
+    ctx.lineTo(x2 - headLen * Math.cos(ang - Math.PI / 6), y2 - headLen * Math.sin(ang - Math.PI / 6));
+    ctx.lineTo(x2 - headLen * Math.cos(ang + Math.PI / 6), y2 - headLen * Math.sin(ang + Math.PI / 6));
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
   function drawDemandLayer(state) {
     const zoom = mapRef.getZoom();
     const radiusScale = Math.max(22, Math.pow(2, zoom - 12) * 16);
+    const kindColor = (kind) => kind === 'residential' ? '#60a5fa' : kind === 'commercial' ? '#fbbf24' : '#c084fc';
 
     // Special semi-transparent dark mask so demand hotspots stand out cleanly in any tool mode
     if (viewState.showDemand) {
@@ -124,9 +162,13 @@ window.TransitSim.Renderer = (() => {
       ctx.restore();
     }
 
+    const nodeById = new Map();
+    const visibleNodes = [];
     for (const dn of state.demandNodes) {
+      nodeById.set(dn.id, dn);
       const p = project(dn.lng, dn.lat);
       if (p.x < -80 || p.y < -80 || p.x > window.innerWidth + 80 || p.y > window.innerHeight + 80) continue;
+      visibleNodes.push({ dn, p });
 
       const r = radiusScale * (0.8 + dn.weight * 0.25);
       const grad = ctx.createRadialGradient(p.x, p.y, 2, p.x, p.y, r);
@@ -150,11 +192,99 @@ window.TransitSim.Renderer = (() => {
       ctx.fill();
       ctx.restore();
 
-      if (zoom >= 13.5) {
-        ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+      if (zoom >= 12.2 || dn.id === viewState.selectedDemandId) {
+        ctx.save();
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
+        ctx.strokeStyle = kindColor(dn.kind);
+        ctx.lineWidth = 1.6;
         ctx.beginPath();
-        ctx.arc(p.x, p.y, 4, 0, Math.PI * 2);
+        ctx.arc(p.x, p.y, 4.5, 0, Math.PI * 2);
         ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    // Demand OD direction arrows
+    if (!state.odMap || state.odMap.size === 0) return;
+
+    if (viewState.selectedDemandId) {
+      const origin = nodeById.get(viewState.selectedDemandId);
+      const targets = origin ? (state.odMap.get(origin.id) || []) : [];
+      if (origin && targets.length > 0) {
+        const op = project(origin.lng, origin.lat);
+        const maxScore = Math.max(1, ...targets.map((t) => t.score || 1));
+        const col = kindColor(origin.kind);
+
+        for (const t of targets) {
+          const dest = nodeById.get(t.toId);
+          if (!dest) continue;
+          const dp = project(dest.lng, dest.lat);
+          const ratio = Math.max(0.25, Math.min(1, (t.score || 1) / maxScore));
+          drawCurvedArrow(op.x, op.y, dp.x, dp.y, col, 1.8 + ratio * 2.4, 0.55 + ratio * 0.4);
+
+          ctx.save();
+          ctx.fillStyle = kindColor(dest.kind);
+          ctx.beginPath();
+          ctx.arc(dp.x, dp.y, 5, 0, Math.PI * 2);
+          ctx.fill();
+          if (dest.label) {
+            ctx.font = '600 10.5px sans-serif';
+            const tw = ctx.measureText(dest.label).width;
+            ctx.fillStyle = 'rgba(10, 14, 22, 0.86)';
+            ctx.beginPath();
+            ctx.roundRect(dp.x - tw / 2 - 5, dp.y + 8, tw + 10, 16, 5);
+            ctx.fill();
+            ctx.fillStyle = '#e2e8f0';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(dest.label, dp.x, dp.y + 16);
+          }
+          ctx.restore();
+        }
+
+        // Highlight selected origin node on top
+        ctx.save();
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.arc(op.x, op.y, 8, 0, Math.PI * 2);
+        ctx.stroke();
+        if (origin.label) {
+          ctx.font = '700 11px sans-serif';
+          const tw = ctx.measureText(origin.label).width;
+          ctx.fillStyle = 'rgba(10, 14, 22, 0.92)';
+          ctx.strokeStyle = col;
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.roundRect(op.x - tw / 2 - 6, op.y - 29, tw + 12, 18, 6);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = '#f8fafc';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(origin.label, op.x, op.y - 20);
+        }
+        ctx.restore();
+      }
+      return;
+    }
+
+    // Overview mode: draw top outgoing OD flow arrow for visible demand nodes
+    if (viewState.showDemand && !viewState.lowPower) {
+      let drawn = 0;
+      const cap = 35;
+      for (const { dn, p } of visibleNodes) {
+        if (drawn >= cap) break;
+        const targets = state.odMap.get(dn.id);
+        if (!targets || targets.length === 0) continue;
+        const best = targets[0];
+        const dest = nodeById.get(best.toId);
+        if (!dest) continue;
+        const dp = project(dest.lng, dest.lat);
+        if (Math.hypot(dp.x - p.x, dp.y - p.y) < 35) continue;
+        drawCurvedArrow(p.x, p.y, dp.x, dp.y, kindColor(dn.kind), 1.8, 0.48);
+        drawn++;
       }
     }
   }
