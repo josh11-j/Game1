@@ -5,6 +5,7 @@ window.TransitSim.UI = (() => {
   let alertTimer = null;
   let previewTimer = null;
   let searchSeq = 0;
+  let resumeCallback = null;
   const selectedBuyDepotByType = { bus: '', tram: '', metro: '' };
 
   function clearPreviewTimer() {
@@ -61,8 +62,18 @@ window.TransitSim.UI = (() => {
 
   function showCityModal() {
     els.cityModal.classList.remove('hidden');
+    if (resumeCallback) {
+      els.resumeBtn.onclick = resumeCallback;
+    }
     if (window.TransitSim.Storage.hasSave()) {
       els.resumeBtn.classList.remove('hidden');
+    } else if (window.TransitSim.Storage.hasSaveAsync) {
+      window.TransitSim.Storage.hasSaveAsync().then((exists) => {
+        if (exists) {
+          els.resumeBtn.classList.remove('hidden');
+          if (resumeCallback) els.resumeBtn.onclick = resumeCallback;
+        }
+      }).catch(() => {});
     }
   }
 
@@ -102,6 +113,33 @@ window.TransitSim.UI = (() => {
       if (btn.dataset.tool === 'toggle-demand') return;
       btn.classList.toggle('active', btn.dataset.tool === tool);
     });
+
+    const stopGroupBtn = document.getElementById('btn-dock-group-stop');
+    const stopGroupLbl = document.getElementById('lbl-dock-group-stop');
+    const lineGroupBtn = document.getElementById('btn-dock-group-line');
+    const lineGroupLbl = document.getElementById('lbl-dock-group-line');
+
+    const stopLabels = {
+      'place-bus-stop': '公車站 $2k',
+      'place-tram-stop': '輕軌站 $8k',
+      'place-metro-stop': '地鐵站 $25k'
+    };
+    const lineLabels = {
+      'draw-bus-line': '公車線',
+      'draw-tram-line': '輕軌線',
+      'draw-metro-line': '地鐵線'
+    };
+
+    if (stopGroupBtn) {
+      const isStop = Boolean(stopLabels[tool]);
+      stopGroupBtn.classList.toggle('active', isStop);
+      if (stopGroupLbl) stopGroupLbl.textContent = isStop ? stopLabels[tool] : '新增車站';
+    }
+    if (lineGroupBtn) {
+      const isLine = Boolean(lineLabels[tool]);
+      lineGroupBtn.classList.toggle('active', isLine);
+      if (lineGroupLbl) lineGroupLbl.textContent = isLine ? lineLabels[tool] : '新增線路';
+    }
   }
 
   function closeInspector() {
@@ -118,14 +156,29 @@ window.TransitSim.UI = (() => {
     const names = stObjs.map((s) => s.name);
 
     let estKm = 0;
-    for (let i = 1; i < stObjs.length; i++) {
-      estKm += Router.haversineMeters(stObjs[i - 1].lat, stObjs[i - 1].lng, stObjs[i].lat, stObjs[i].lng) / 1000;
+    if (type === 'tram' && stObjs.length >= 2 && Router.computeBusLineGeometry) {
+      const tramGeom = Router.computeBusLineGeometry(Simulation.state.roadGraph, stObjs, []);
+      estKm = tramGeom && tramGeom.totalMeters ? tramGeom.totalMeters / 1000 : 0;
+    } else {
+      for (let i = 1; i < stObjs.length; i++) {
+        estKm += Router.haversineMeters(stObjs[i - 1].lat, stObjs[i - 1].lng, stObjs[i].lat, stObjs[i].lng) / 1000;
+      }
     }
     const estInfraCost = Simulation.state.sandboxMode ? 0 : Simulation.calcInfraCost(type, estKm * 1000);
     const canCloseLoop = stObjs.length >= 3 && stationIds[0] !== stationIds[stationIds.length - 1];
-    const closeExtraKm = canCloseLoop
-      ? Router.haversineMeters(stObjs[stObjs.length - 1].lat, stObjs[stObjs.length - 1].lng, stObjs[0].lat, stObjs[0].lng) / 1000
-      : 0;
+    let closeExtraKm = 0;
+    if (canCloseLoop) {
+      const lastSt = stObjs[stObjs.length - 1];
+      const firstSt = stObjs[0];
+      if (type === 'tram' && Router.computeBusLineGeometry) {
+        const closeGeom = Router.computeBusLineGeometry(Simulation.state.roadGraph, [lastSt, firstSt], []);
+        closeExtraKm = closeGeom && closeGeom.totalMeters
+          ? closeGeom.totalMeters / 1000
+          : Router.haversineMeters(lastSt.lat, lastSt.lng, firstSt.lat, firstSt.lng) / 1000;
+      } else {
+        closeExtraKm = Router.haversineMeters(lastSt.lat, lastSt.lng, firstSt.lat, firstSt.lng) / 1000;
+      }
+    }
     const closeExtraCost = (canCloseLoop && !Simulation.state.sandboxMode)
       ? Simulation.calcInfraCost(type, closeExtraKm * 1000)
       : 0;
@@ -358,7 +411,13 @@ window.TransitSim.UI = (() => {
             const s0 = Simulation.state.stations.find((s) => s.id === line.stationIds[0]);
             const sLast = Simulation.state.stations.find((s) => s.id === line.stationIds[line.stationIds.length - 1]);
             if (s0 && sLast) {
-              loopCost = Simulation.calcInfraCost(line.type, window.TransitSim.Router.haversineMeters(sLast.lat, sLast.lng, s0.lat, s0.lng));
+              const { Router } = window.TransitSim;
+              let addedMeters = Router.haversineMeters(sLast.lat, sLast.lng, s0.lat, s0.lng);
+              if (line.type === 'tram' && Router.computeBusLineGeometry) {
+                const closeGeom = Router.computeBusLineGeometry(Simulation.state.roadGraph, [sLast, s0], []);
+                if (closeGeom && closeGeom.totalMeters) addedMeters = closeGeom.totalMeters;
+              }
+              loopCost = Simulation.calcInfraCost(line.type, addedMeters);
             }
           }
           return `<button id="btn-close-loop" class="secondary-btn" ${!canLoop ? 'disabled style="opacity:0.45"' : ''}>🔄 閉合環狀${loopCost > 0 ? ` (~$${loopCost.toLocaleString()})` : ''}</button>`;
@@ -992,6 +1051,7 @@ window.TransitSim.UI = (() => {
         <div class="insp-row"><span>平均候車時間</span><strong>${m.avgWaitMin} 分鐘</strong></div>
         <div class="insp-row"><span>平均車廂載客率</span><strong>${m.avgLoadPct}%</strong></div>
         <div class="insp-row"><span>過載警示站數</span><strong>${m.overcrowdedStops} 站</strong></div>
+        <div class="insp-row"><span>累計轉乘人次</span><strong>${(m.transferCount || 0).toLocaleString()} 人次</strong></div>
         <div class="insp-row"><span>運輸覆蓋率 (補助基準)</span><strong>${state.cityStats.modeSharePct || 0}%</strong></div>
       </div>
       <div style="font-size:12px;color:#94a3b8;margin:6px 0;">最新乘客聲音：</div>
@@ -1014,8 +1074,8 @@ window.TransitSim.UI = (() => {
     window.TransitSim.Renderer.viewState.previewLineId = null;
     const allLines = Simulation.state.lines;
 
-    els.inspectorTitle.textContent = `📋 路線總覽 (${allLines.length})`;
     if (allLines.length === 0) {
+      els.inspectorTitle.textContent = `📋 路線總覽 (0)`;
       els.inspectorBody.innerHTML = '<div class="insp-hint">尚未建立任何路線。請先放置至少 2 個站點，再使用下方「公車線」或「地鐵線」工具串聯。</div>';
       els.inspector.classList.remove('hidden');
       return;
@@ -1026,8 +1086,15 @@ window.TransitSim.UI = (() => {
       .map((line) => ({
         line,
         crowd: Fleet.computeLineCrowding(Simulation.state, line),
-        vCount: Simulation.state.vehicles.filter((v) => v.lineId === line.id && v.status !== 'parked').length
+        vCount: Simulation.state.vehicles.filter((v) => {
+          if (v.lineId !== line.id || v.status === 'parked' || v.status === 'pulling-in') return false;
+          if (v.status === 'pulling-out' && v.deadhead && v.deadhead.launchDelay > 0) return false;
+          return true;
+        }).length
       }));
+    els.inspectorTitle.textContent = routesFilterType === 'all'
+      ? `📋 路線總覽 (${allLines.length})`
+      : `📋 路線總覽 (${filtered.length}/${allLines.length})`;
 
     filtered.sort((a, b) => {
       if (routesSortBy === 'crowding') return b.crowd.pct - a.crowd.pct;
@@ -1146,9 +1213,12 @@ window.TransitSim.UI = (() => {
       const revSlot = document.getElementById('prev-rev-slot');
       const timeline = document.getElementById('prev-live-timeline');
       const curLine = Simulation.state.lines.find((l) => l.id === line.id);
-      if (!timeline || !curLine) return clearPreviewTimer();
+      if (!timeline || !curLine) {
+        if (!curLine) Renderer.viewState.previewLineId = null;
+        return clearPreviewTimer();
+      }
 
-      const crowd = Fleet.computeLineCrowding(Simulation.state, line);
+      const crowd = Fleet.computeLineCrowding(Simulation.state, curLine);
       if (crowdSlot) {
         crowdSlot.innerHTML = `<span class="crowd-pill ${crowd.cls}">${crowd.icon} ${crowd.label} ${crowd.pct}%</span>`;
       }
@@ -1157,30 +1227,38 @@ window.TransitSim.UI = (() => {
         loadSlot.textContent = `車上 ${crowd.totalPax}/${crowd.totalCap} 人 · 候車 ${crowd.totalWait} 人`;
       }
       if (revSlot) {
-        revSlot.textContent = `${line.todayPassengers || 0} 人 · $${(line.todayRevenue || 0).toLocaleString()}`;
+        revSlot.textContent = `${curLine.todayPassengers || 0} 人 · $${(curLine.todayRevenue || 0).toLocaleString()}`;
       }
 
       // Bucket vehicles by segment index between stations
-      const vehicles = Simulation.state.vehicles.filter((v) => v.lineId === line.id && v.status !== 'parked');
-      const segBuckets = Array.from({ length: Math.max(0, line.stationIds.length - 1) }, () => []);
+      const vehicles = Simulation.state.vehicles.filter((v) => v.lineId === curLine.id && v.status !== 'parked');
+      const segBuckets = Array.from({ length: Math.max(0, curLine.stationIds.length - 1) }, () => []);
       const deadheads = [];
-      const stDists = (line.geometry && line.geometry.stationDistances) || [];
-      const totalM = (line.geometry && line.geometry.totalMeters) || 1;
+      const stDists = (curLine.geometry && curLine.geometry.stationDistances) || [];
+      const retGeom = curLine.geometry && curLine.geometry.returnGeom;
+      const retStDists = (retGeom && retGeom.stationDistances) || [];
 
       for (const v of vehicles) {
         if (v.status === 'pulling-out' || v.status === 'pulling-in') {
           deadheads.push(v);
           continue;
         }
-        const rawProg = v.usingReturnGeom ? Math.max(0, totalM - v.progressMeters) : v.progressMeters;
         let segIdx = 0;
-        for (let i = 0; i < stDists.length - 1; i++) {
-          if (rawProg >= stDists[i]) segIdx = i;
+        if (v.usingReturnGeom && retGeom && retStDists.length > 1) {
+          let revIdx = 0;
+          for (let i = 0; i < retStDists.length - 1; i++) {
+            if (v.progressMeters >= retStDists[i]) revIdx = i;
+          }
+          segIdx = Math.max(0, Math.min(segBuckets.length - 1, (curLine.stationIds.length - 2) - revIdx));
+        } else {
+          for (let i = 0; i < stDists.length - 1; i++) {
+            if (v.progressMeters >= stDists[i]) segIdx = i;
+          }
         }
         if (segBuckets[segIdx]) segBuckets[segIdx].push(v);
       }
 
-      const icon = line.type === 'metro' ? '🚇' : line.type === 'tram' ? '🚋' : '🚌';
+      const icon = curLine.type === 'metro' ? '🚇' : curLine.type === 'tram' ? '🚋' : '🚌';
       let html = '';
       if (deadheads.length > 0) {
         html += `<div class="preview-seg-vehicles" style="border-left-style:dashed;">
@@ -1194,8 +1272,8 @@ window.TransitSim.UI = (() => {
         </div>`;
       }
 
-      for (let i = 0; i < line.stationIds.length; i++) {
-        const sid = line.stationIds[i];
+      for (let i = 0; i < curLine.stationIds.length; i++) {
+        const sid = curLine.stationIds[i];
         const st = Simulation.state.stations.find((s) => s.id === sid);
         const name = st ? st.name : '未知站';
         const wait = st && st.waiting ? st.waiting.length : 0;
@@ -1203,10 +1281,10 @@ window.TransitSim.UI = (() => {
         const hasTransfer = (Simulation.state.transferPairs.get(sid) || []).length > 0;
         const bd = wait > 0 ? Simulation.getStationWaitingBreakdown(sid) : [];
         const thisLineParts = bd
-          .filter((b) => b.lineId === line.id)
+          .filter((b) => b.lineId === curLine.id)
           .map((b) => `${escapeHtml(b.dirLabel || ('往 ' + b.terminalName))} ${b.count}`);
         const otherCount = bd
-          .filter((b) => b.lineId !== line.id)
+          .filter((b) => b.lineId !== curLine.id)
           .reduce((sum, b) => sum + b.count, 0);
         if (otherCount > 0) thisLineParts.push(`他線 ${otherCount}`);
 
@@ -1226,7 +1304,7 @@ window.TransitSim.UI = (() => {
           html += `<div class="preview-seg-vehicles">
             ${segBuckets[i].map((v) => {
               const m = Fleet.getModel(v.modelId, v.type);
-              const dirLabel = Simulation.getLineDirectionLabel(line, v.direction, i);
+              const dirLabel = Simulation.getLineDirectionLabel(curLine, v.direction, v.direction === -1 ? i + 1 : i);
               return `<div class="preview-veh-badge${v.pendingRecall ? ' deadhead' : ''}"><span>${icon} ${m.shortName} · ${escapeHtml(dirLabel)}${v.pendingRecall ? ' (即將收班)' : ''}</span><strong>${(v.passengers || []).length}/${m.capacity}</strong></div>`;
             }).join('')}
           </div>`;
@@ -1387,8 +1465,7 @@ window.TransitSim.UI = (() => {
           ['Esc', '關閉面板 / 取消目前工具'],
           ['Q', '檢視模式'],
           ['B / T / M', '建造公車站 / 輕軌站 / 地鐵站'],
-          ['Shift + B / T / M', '繪製公車線 / 輕軌線 / 地鐵線'],
-          ['X', '解鎖地圖區塊模式']
+          ['Shift + B / T / M', '繪製公車線 / 輕軌線 / 地鐵線']
         ]
       },
       {
@@ -1431,35 +1508,45 @@ window.TransitSim.UI = (() => {
   function showMissionsPanel() {
     clearPreviewTimer();
     const { Simulation, CONFIG } = window.TransitSim;
-    const { state } = Simulation;
-    const stats = state.cityStats;
 
     els.inspectorTitle.textContent = '🏆 城市評級與任務';
-    els.inspectorBody.innerHTML = `
-      <div class="list-card">
-        <div class="list-card-head"><strong>城市運輸指標</strong><span class="insp-badge">${stats.isRushTraffic ? '🚦 尖峰塞車中' : '✅ 路況順暢'}</span></div>
-        <div class="insp-row"><span>運輸覆蓋率 (Mode Share)</span><strong>${stats.modeSharePct}%</strong></div>
-        <div class="insp-row"><span>市民滿意度</span><strong style="color:${stats.satisfactionPct >= 75 ? '#4ade80' : '#f59e0b'}">${stats.satisfactionPct}%</strong></div>
-        <div class="insp-row"><span>累計總運量</span><strong>${stats.totalPassengers.toLocaleString()} 人次</strong></div>
-        <div class="insp-hint">相鄰 250m 內的站點可免費步行轉乘（公車 ⇄ 輕軌 ⇄ 地鐵）。</div>
-      </div>
-      <div class="list-card">
-        <div class="list-card-head"><strong>城市建設任務 (${state.completedMissions.length}/${CONFIG.MISSIONS.length})</strong></div>
-        ${CONFIG.MISSIONS.map((m) => {
-          const done = state.completedMissions.includes(m.id);
-          return `
-            <div style="border-bottom:1px solid rgba(148,163,184,0.14);padding:7px 0;font-size:12px;">
-              <div style="display:flex;justify-content:space-between;align-items:center;">
-                <strong>${done ? '✅' : '⏳'} ${m.title}</strong>
-                <span style="color:${done ? '#4ade80' : '#fbbf24'};font-weight:700;">+$${m.reward.toLocaleString()}</span>
-              </div>
-              <div style="color:#94a3b8;margin-top:2px;">${m.desc}</div>
-            </div>
-          `;
-        }).join('')}
-      </div>
-    `;
+    els.inspectorBody.innerHTML = '<div id="missions-live-body"></div>';
     els.inspector.classList.remove('hidden');
+
+    const updateLive = () => {
+      const container = document.getElementById('missions-live-body');
+      if (!container || els.inspector.classList.contains('hidden')) return clearPreviewTimer();
+      const { state } = Simulation;
+      const stats = state.cityStats;
+      const satColor = stats.satisfactionPct >= 75 ? '#4ade80' : stats.satisfactionPct >= 50 ? '#f59e0b' : '#f87171';
+      container.innerHTML = `
+        <div class="list-card">
+          <div class="list-card-head"><strong>城市運輸指標</strong><span class="insp-badge">${stats.isRushTraffic ? '🚦 尖峰塞車中' : '✅ 路況順暢'}</span></div>
+          <div class="insp-row"><span>運輸覆蓋率 (Mode Share)</span><strong>${stats.modeSharePct}%</strong></div>
+          <div class="insp-row"><span>市民滿意度</span><strong style="color:${satColor}">${stats.satisfactionPct}%</strong></div>
+          <div class="insp-row"><span>累計總運量</span><strong>${stats.totalPassengers.toLocaleString()} 人次</strong></div>
+          <div class="insp-hint">相鄰 250m 內的站點可免費步行轉乘（公車 ⇄ 輕軌 ⇄ 地鐵）。</div>
+        </div>
+        <div class="list-card">
+          <div class="list-card-head"><strong>城市建設任務 (${state.completedMissions.length}/${CONFIG.MISSIONS.length})</strong></div>
+          ${CONFIG.MISSIONS.map((m) => {
+            const done = state.completedMissions.includes(m.id);
+            return `
+              <div style="border-bottom:1px solid rgba(148,163,184,0.14);padding:7px 0;font-size:12px;">
+                <div style="display:flex;justify-content:space-between;align-items:center;">
+                  <strong>${done ? '✅' : '⏳'} ${m.title}</strong>
+                  <span style="color:${done ? '#4ade80' : '#fbbf24'};font-weight:700;">+$${m.reward.toLocaleString()}</span>
+                </div>
+                <div style="color:#94a3b8;margin-top:2px;">${m.desc}</div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      `;
+    };
+
+    updateLive();
+    previewTimer = setInterval(updateLive, 1000);
   }
 
   function showUnlockTileInspector(tileInfo, onUnlock, onUnlockRing, ringCount = 0, ringCost = 0) {
@@ -1479,10 +1566,11 @@ window.TransitSim.UI = (() => {
     if (ringBtn && onUnlockRing) ringBtn.onclick = onUnlockRing;
   }
 
-  function showSavePanel({ onSaveNow, onExport, onImportClick, powerMode, onTogglePower }) {
+  function showSavePanel({ onSaveNow, onExport, onImportClick, powerMode, onTogglePower, dockMode = 'auto', onToggleDockMode }) {
     clearPreviewTimer();
     const isLow = powerMode === 'low';
     const cityName = window.TransitSim.Simulation.state.city ? window.TransitSim.Simulation.state.city.name : '未選取';
+    const dockModeLabel = dockMode === 'compact' ? '精簡 3 鍵' : dockMode === 'expanded' ? '展開全部' : '自動依螢幕';
     els.inspectorTitle.textContent = '💾 存檔與效能設定';
     els.inspectorBody.innerHTML = `
       <div class="list-card">
@@ -1505,6 +1593,15 @@ window.TransitSim.UI = (() => {
           <button id="btn-panel-power-low" class="${isLow ? 'primary-btn' : 'secondary-btn'}" style="flex:1;">🔋 低耗能模式</button>
         </div>
       </div>
+      <div class="list-card">
+        <div class="list-card-head"><strong>底部工具列圖標模式</strong><span class="insp-badge">${dockModeLabel}</span></div>
+        <div class="insp-hint">「自動」在窄螢幕／手機會切換為「檢視 / 新增車站 / 新增線路」精簡 3 鍵模式。</div>
+        <div style="display:flex;gap:6px;margin-top:8px;">
+          <button class="${dockMode === 'auto' ? 'primary-btn' : 'secondary-btn'} btn-dock-mode" data-dmode="auto" style="flex:1;padding:6px 4px;font-size:12px;">自動</button>
+          <button class="${dockMode === 'compact' ? 'primary-btn' : 'secondary-btn'} btn-dock-mode" data-dmode="compact" style="flex:1;padding:6px 4px;font-size:12px;">精簡 3 鍵</button>
+          <button class="${dockMode === 'expanded' ? 'primary-btn' : 'secondary-btn'} btn-dock-mode" data-dmode="expanded" style="flex:1;padding:6px 4px;font-size:12px;">展開全部</button>
+        </div>
+      </div>
     `;
     els.inspector.classList.remove('hidden');
 
@@ -1519,12 +1616,19 @@ window.TransitSim.UI = (() => {
     };
     document.getElementById('btn-panel-power-normal').onclick = () => {
       if (onTogglePower) onTogglePower('normal');
-      showSavePanel({ onSaveNow, onExport, onImportClick, powerMode: 'normal', onTogglePower });
+      showSavePanel({ onSaveNow, onExport, onImportClick, powerMode: 'normal', onTogglePower, dockMode, onToggleDockMode });
     };
     document.getElementById('btn-panel-power-low').onclick = () => {
       if (onTogglePower) onTogglePower('low');
-      showSavePanel({ onSaveNow, onExport, onImportClick, powerMode: 'low', onTogglePower });
+      showSavePanel({ onSaveNow, onExport, onImportClick, powerMode: 'low', onTogglePower, dockMode, onToggleDockMode });
     };
+    els.inspectorBody.querySelectorAll('.btn-dock-mode').forEach((btn) => {
+      btn.onclick = () => {
+        const nextMode = btn.dataset.dmode;
+        if (onToggleDockMode) onToggleDockMode(nextMode);
+        showSavePanel({ onSaveNow, onExport, onImportClick, powerMode, onTogglePower, dockMode: nextMode, onToggleDockMode });
+      };
+    });
   }
 
   function renderCityPicker(onSelectCity, onResume, onImportClick) {
@@ -1548,6 +1652,7 @@ window.TransitSim.UI = (() => {
       importModalBtn.onclick = onImportClick;
     }
 
+    resumeCallback = onResume;
     const revealResume = () => {
       els.resumeBtn.classList.remove('hidden');
       els.resumeBtn.onclick = onResume;

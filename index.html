@@ -5,28 +5,29 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta name="theme-color" content="#0B0E14" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>台灣公共運輸模擬器</title>
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" type="image/svg+xml" href="icons/icon.svg" />
   <link rel="apple-touch-icon" href="icons/icon-192.png" />
   <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" />
-  <link rel="stylesheet" href="css/style.css?v=58" />
+  <link rel="stylesheet" href="css/style.css?v=60" />
   <script defer src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
-  <script defer src="js/config.js?v=58"></script>
-  <script defer src="js/storage.js?v=58"></script>
-  <script defer src="js/grid.js?v=58"></script>
-  <script defer src="js/osm.js?v=58"></script>
-  <script defer src="js/router.js?v=58"></script>
-  <script defer src="js/demand.js?v=58"></script>
-  <script defer src="js/feedback.js?v=58"></script>
-  <script defer src="js/fleet.js?v=58"></script>
-  <script defer src="js/depot.js?v=58"></script>
-  <script defer src="js/schedule.js?v=58"></script>
-  <script defer src="js/simulation.js?v=58"></script>
-  <script defer src="js/renderer.js?v=58"></script>
-  <script defer src="js/ui.js?v=58"></script>
-  <script defer src="js/main.js?v=58"></script>
+  <script defer src="js/config.js?v=60"></script>
+  <script defer src="js/storage.js?v=60"></script>
+  <script defer src="js/grid.js?v=60"></script>
+  <script defer src="js/osm.js?v=60"></script>
+  <script defer src="js/router.js?v=60"></script>
+  <script defer src="js/demand.js?v=60"></script>
+  <script defer src="js/feedback.js?v=60"></script>
+  <script defer src="js/fleet.js?v=60"></script>
+  <script defer src="js/depot.js?v=60"></script>
+  <script defer src="js/schedule.js?v=60"></script>
+  <script defer src="js/simulation.js?v=60"></script>
+  <script defer src="js/renderer.js?v=60"></script>
+  <script defer src="js/ui.js?v=60"></script>
+  <script defer src="js/main.js?v=60"></script>
 </head>
 <body>
   <div id="app">
@@ -123,43 +124,75 @@
       <div id="inspector-body"></div>
     </aside>
 
+    <!-- Compact Bottom Dock Sub-Picker Popover -->
+    <div id="dock-subpicker" class="glass hidden" aria-label="子工具選單">
+      <div class="subpicker-panel hidden" data-subpanel="stop">
+        <button class="tool-btn subpicker-btn" data-tool="place-bus-stop" title="建造公車站 ($2,000)">
+          <span class="tool-icon">🚏</span>
+          <span class="tool-text">公車站 $2k</span>
+        </button>
+        <button class="tool-btn subpicker-btn" data-tool="place-tram-stop" title="建造輕軌站 ($8,000)">
+          <span class="tool-icon">🚋</span>
+          <span class="tool-text">輕軌站 $8k</span>
+        </button>
+        <button class="tool-btn subpicker-btn" data-tool="place-metro-stop" title="建造地鐵站 ($25,000)">
+          <span class="tool-icon">🚇</span>
+          <span class="tool-text">地鐵站 $25k</span>
+        </button>
+      </div>
+      <div class="subpicker-panel hidden" data-subpanel="line">
+        <button class="tool-btn subpicker-btn" data-tool="draw-bus-line">
+          <span class="tool-icon">🚌</span>
+          <span class="tool-text">公車線</span>
+        </button>
+        <button class="tool-btn subpicker-btn" data-tool="draw-tram-line">
+          <span class="tool-icon">🚃</span>
+          <span class="tool-text">輕軌線</span>
+        </button>
+        <button class="tool-btn subpicker-btn" data-tool="draw-metro-line">
+          <span class="tool-icon">🛤️</span>
+          <span class="tool-text">地鐵線</span>
+        </button>
+      </div>
+    </div>
+
     <!-- Bottom Action Dock -->
     <nav id="bottom-dock" class="glass hidden" aria-label="建造工具列">
       <button class="tool-btn active" data-tool="inspect">
         <span class="tool-icon">🔍</span>
         <span class="tool-text">檢視</span>
       </button>
-      <button class="tool-btn" data-tool="place-bus-stop" title="建造公車站 ($2,000)">
+      <button class="tool-btn dock-compact-only" id="btn-dock-group-stop" data-group="stop" type="button">
+        <span class="tool-icon">🚏</span>
+        <span class="tool-text" id="lbl-dock-group-stop">新增車站</span>
+      </button>
+      <button class="tool-btn dock-compact-only" id="btn-dock-group-line" data-group="line" type="button">
+        <span class="tool-icon">🚌</span>
+        <span class="tool-text" id="lbl-dock-group-line">新增線路</span>
+      </button>
+      <button class="tool-btn dock-expanded-only" data-tool="place-bus-stop" title="建造公車站 ($2,000)">
         <span class="tool-icon">🚏</span>
         <span class="tool-text">公車站 $2k</span>
       </button>
-      <button class="tool-btn" data-tool="place-tram-stop" title="建造輕軌站 ($8,000)">
+      <button class="tool-btn dock-expanded-only" data-tool="place-tram-stop" title="建造輕軌站 ($8,000)">
         <span class="tool-icon">🚋</span>
         <span class="tool-text">輕軌站 $8k</span>
       </button>
-      <button class="tool-btn" data-tool="place-metro-stop" title="建造地鐵站 ($25,000)">
+      <button class="tool-btn dock-expanded-only" data-tool="place-metro-stop" title="建造地鐵站 ($25,000)">
         <span class="tool-icon">🚇</span>
         <span class="tool-text">地鐵站 $25k</span>
       </button>
-      <button class="tool-btn" data-tool="draw-bus-line">
+      <button class="tool-btn dock-expanded-only" data-tool="draw-bus-line">
         <span class="tool-icon">🚌</span>
         <span class="tool-text">公車線</span>
       </button>
-      <button class="tool-btn" data-tool="draw-tram-line">
+      <button class="tool-btn dock-expanded-only" data-tool="draw-tram-line">
         <span class="tool-icon">🚃</span>
         <span class="tool-text">輕軌線</span>
       </button>
-      <button class="tool-btn" data-tool="draw-metro-line">
+      <button class="tool-btn dock-expanded-only" data-tool="draw-metro-line">
         <span class="tool-icon">🛤️</span>
         <span class="tool-text">地鐵線</span>
-      </button>
-      <button class="tool-btn" id="btn-toggle-demand" data-tool="toggle-demand">
-        <span class="tool-icon">🔥</span>
-        <span class="tool-text">人流熱區</span>
-      </button>
-      <button class="tool-btn" data-tool="unlock-mode">
-        <span class="tool-icon">🗺️</span>
-        <span class="tool-text">解鎖區塊</span>
       </button>
     </nav>
 

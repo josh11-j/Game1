@@ -7,13 +7,16 @@ window.TransitSim.Storage = (() => {
   const SAVE_STORE = 'gameSaves';
   const SAVE_KEY_IDB = 'latest';
   const POWER_MODE_KEY = 'taiwan_transit_sim_power_mode';
+  const DOCK_MODE_KEY = 'taiwan_transit_sim_dock_mode';
   let dbPromise = null;
+  let cachedDb = null;
 
   function openDb() {
     if (dbPromise) return dbPromise;
     dbPromise = new Promise((resolve) => {
       if (!window.indexedDB) {
         dbPromise = null;
+        cachedDb = null;
         resolve(null);
         return;
       }
@@ -28,13 +31,18 @@ window.TransitSim.Storage = (() => {
             db.createObjectStore(SAVE_STORE);
           }
         };
-        req.onsuccess = () => resolve(req.result);
+        req.onsuccess = () => {
+          cachedDb = req.result;
+          resolve(req.result);
+        };
         req.onerror = () => {
           dbPromise = null;
+          cachedDb = null;
           resolve(null);
         };
       } catch {
         dbPromise = null;
+        cachedDb = null;
         resolve(null);
       }
     });
@@ -72,13 +80,18 @@ window.TransitSim.Storage = (() => {
   }
 
   function saveGameToIdb(saveObj) {
-    openDb().then((db) => {
+    const write = (db) => {
       if (!db || !db.objectStoreNames.contains(SAVE_STORE)) return;
       try {
         const tx = db.transaction(SAVE_STORE, 'readwrite');
         tx.objectStore(SAVE_STORE).put(saveObj, SAVE_KEY_IDB);
       } catch {}
-    });
+    };
+    if (cachedDb) {
+      write(cachedDb);
+    } else {
+      openDb().then(write);
+    }
   }
 
   function saveGame(saveObj) {
@@ -147,7 +160,42 @@ window.TransitSim.Storage = (() => {
       if (!Array.isArray(data.stations) || !Array.isArray(data.lines)) {
         return { ok: false, error: '存檔缺少站點或路線陣列' };
       }
-      return { ok: true, save: data };
+      const cfg = window.TransitSim && window.TransitSim.CONFIG;
+      const defaultMoney = (cfg && Number.isFinite(cfg.START_MONEY)) ? cfg.START_MONEY : 100000;
+      const emptyBucket = () => ({
+        ticketRevenue: 0,
+        grantIncome: 0,
+        stationBuildCost: 0,
+        vehiclePurchaseCost: 0,
+        maintenanceCost: 0,
+        overheadCost: 0,
+        energyCost: 0,
+        loanRepayment: 0
+      });
+      const rawCity = data.city;
+      const normalizedCity = {
+        ...rawCity,
+        zoom: Number.isFinite(rawCity.zoom) ? Math.max(8, Math.min(20, rawCity.zoom)) : 14
+      };
+      const rawFin = (data.finance && typeof data.finance === 'object') ? data.finance : {};
+      const normalizedToday = Object.assign(emptyBucket(), (rawFin.today && typeof rawFin.today === 'object') ? rawFin.today : {});
+      const normalizedFinance = {
+        today: normalizedToday,
+        history: Array.isArray(rawFin.history) ? rawFin.history : []
+      };
+      const normalized = {
+        ...data,
+        city: normalizedCity,
+        money: Number.isFinite(data.money) ? data.money : defaultMoney,
+        day: (Number.isFinite(data.day) && data.day >= 1) ? Math.floor(data.day) : 1,
+        dayMinutes: Number.isFinite(data.dayMinutes) ? ((data.dayMinutes % 1440) + 1440) % 1440 : 480,
+        finance: normalizedFinance,
+        depots: Array.isArray(data.depots) ? data.depots : [],
+        vehicles: Array.isArray(data.vehicles) ? data.vehicles : [],
+        loans: Array.isArray(data.loans) ? data.loans : [],
+        completedMissions: Array.isArray(data.completedMissions) ? data.completedMissions : []
+      };
+      return { ok: true, save: normalized };
     } catch {
       return { ok: false, error: '無法解析 JSON 存檔檔，請確認檔案完整' };
     }
@@ -170,6 +218,22 @@ window.TransitSim.Storage = (() => {
     return normalized;
   }
 
+  function getDockMode() {
+    try {
+      const saved = localStorage.getItem(DOCK_MODE_KEY);
+      if (saved === 'auto' || saved === 'compact' || saved === 'expanded') return saved;
+    } catch {}
+    return 'auto';
+  }
+
+  function setDockMode(mode) {
+    const normalized = (mode === 'compact' || mode === 'expanded') ? mode : 'auto';
+    try {
+      localStorage.setItem(DOCK_MODE_KEY, normalized);
+    } catch {}
+    return normalized;
+  }
+
   return {
     getOsmTile,
     setOsmTile,
@@ -181,6 +245,8 @@ window.TransitSim.Storage = (() => {
     exportSaveJson,
     parseImportedSave,
     getPowerMode,
-    setPowerMode
+    setPowerMode,
+    getDockMode,
+    setDockMode
   };
 })();

@@ -274,7 +274,8 @@ window.TransitSim.Renderer = (() => {
     if (viewState.showDemand && !viewState.lowPower) {
       let drawn = 0;
       const cap = 35;
-      for (const { dn, p } of visibleNodes) {
+      const sortedNodes = [...visibleNodes].sort((a, b) => (b.dn.weight || 0) - (a.dn.weight || 0));
+      for (const { dn, p } of sortedNodes) {
         if (drawn >= cap) break;
         const targets = state.odMap.get(dn.id);
         if (!targets || targets.length === 0) continue;
@@ -349,8 +350,10 @@ window.TransitSim.Renderer = (() => {
       const accent = rs.type === 'metro' ? '#c4b5fd' : '#38bdf8';
       ctx.save();
       ctx.strokeStyle = accent;
-      ctx.shadowColor = accent;
-      ctx.shadowBlur = 12;
+      if (!viewState.lowPower) {
+        ctx.shadowColor = accent;
+        ctx.shadowBlur = 12;
+      }
       ctx.lineWidth = 2.8;
       ctx.fillStyle = rs.type === 'metro' ? 'rgba(167, 139, 250, 0.35)' : 'rgba(56, 189, 248, 0.35)';
       ctx.beginPath();
@@ -428,7 +431,7 @@ window.TransitSim.Renderer = (() => {
         const fwdPoly = line.geometry.fullPolyline;
         const { Router } = window.TransitSim;
         if (Router) {
-          const stepFwd = Math.max(1, Math.floor(fwdPoly.length / 80));
+          const stepFwd = fwdPoly.length <= 250 ? 1 : Math.floor(fwdPoly.length / 250);
           const isDiv = retPoly.map((rp) => {
             let minD = Infinity;
             for (let i = 0; i < fwdPoly.length; i += stepFwd) {
@@ -751,7 +754,7 @@ window.TransitSim.Renderer = (() => {
       if (viewState.undergroundView && v.type !== 'metro') alpha = 0.14;
       if (isDeadhead) alpha *= 0.72;
       ctx.globalAlpha = alpha;
-      if (zoom >= 14) {
+      if (zoom >= 14 && !viewState.lowPower) {
         ctx.shadowBlur = 6;
         ctx.shadowColor = colors.primary;
       }
@@ -939,9 +942,11 @@ window.TransitSim.Renderer = (() => {
         ctx.arc(h.x, h.y, 13, 0, Math.PI * 2);
         ctx.stroke();
       }
-      ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
-      ctx.shadowBlur = 8;
-      ctx.shadowOffsetY = 2;
+      if (!viewState.lowPower) {
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
+        ctx.shadowBlur = 8;
+        ctx.shadowOffsetY = 2;
+      }
       ctx.fillStyle = h.isCustom || isDragging ? '#ffffff' : 'rgba(255, 255, 255, 0.94)';
       ctx.strokeStyle = line.color;
       ctx.lineWidth = isDragging ? 3.5 : 3;
@@ -1010,10 +1015,15 @@ window.TransitSim.Renderer = (() => {
     if (viewState.draggingStation) {
       const ds = viewState.draggingStation;
       const p = project(ds.lng, ds.lat);
+      const { Simulation } = window.TransitSim;
+      const unlocked = !Simulation || !Simulation.isLatLngUnlocked || Simulation.isLatLngUnlocked(ds.lat, ds.lng);
       drawTransferCircle(ds.lat, ds.lng, state, ds.stationId);
       ctx.save();
-      ctx.strokeStyle = ds.snapName ? '#38bdf8' : '#fbbf24';
-      ctx.fillStyle = ds.snapName ? 'rgba(56, 189, 248, 0.3)' : 'rgba(251, 191, 36, 0.25)';
+      const ringColor = !unlocked ? '#f87171' : (ds.snapName ? '#38bdf8' : '#fbbf24');
+      ctx.strokeStyle = ringColor;
+      ctx.fillStyle = !unlocked
+        ? 'rgba(248, 113, 113, 0.25)'
+        : (ds.snapName ? 'rgba(56, 189, 248, 0.3)' : 'rgba(251, 191, 36, 0.25)');
       ctx.lineWidth = 2.6;
       ctx.setLineDash([4, 3]);
       ctx.beginPath();
@@ -1022,8 +1032,10 @@ window.TransitSim.Renderer = (() => {
       ctx.stroke();
       ctx.restore();
       const costText = ds.cost > 0 ? `-$${ds.cost.toLocaleString()}` : '免費';
-      const label = ds.snapName ? `🧲 吸附 ${ds.snapName} (${costText})` : `搬遷站點 (${costText})`;
-      drawCostBadge(p.x, p.y - 6, label, ds.snapName ? '#38bdf8' : '#fbbf24');
+      const label = !unlocked
+        ? '🚫 請先解鎖此區塊'
+        : (ds.snapName ? `🧲 吸附 ${ds.snapName} (${costText})` : `搬遷站點 (${costText})`);
+      drawCostBadge(p.x, p.y - 6, label, ringColor);
       return;
     }
 
@@ -1160,13 +1172,25 @@ window.TransitSim.Renderer = (() => {
   }
 
   function hitTestDemandNode(state, x, y) {
-    if (!viewState.showDemand) return null;
+    if (!viewState.showDemand || !mapRef || mapRef.getZoom() < 12.2) return null;
+    const b = mapRef.getBounds();
+    const minLng = b.getWest() - 0.004;
+    const maxLng = b.getEast() + 0.004;
+    const minLat = b.getSouth() - 0.004;
+    const maxLat = b.getNorth() + 0.004;
     const rad = isCoarsePointer() ? 28 : 20;
+    let best = null;
+    let bestDist = rad;
     for (const dn of state.demandNodes) {
+      if (dn.lng < minLng || dn.lng > maxLng || dn.lat < minLat || dn.lat > maxLat) continue;
       const p = project(dn.lng, dn.lat);
-      if (Math.hypot(p.x - x, p.y - y) <= rad) return dn;
+      const d = Math.hypot(p.x - x, p.y - y);
+      if (d <= bestDist) {
+        best = dn;
+        bestDist = d;
+      }
     }
-    return null;
+    return best;
   }
 
   function hitTestDepot(state, x, y) {

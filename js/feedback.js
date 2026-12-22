@@ -8,6 +8,7 @@ window.TransitSim.Feedback = (() => {
   let transferCount = 0;
   let lastFeedTime = new Map(); // key -> real timestamp ms
   let lastEvalAtSim = 0;
+  let lastLiveWaitAvg = 0;
   let feedSeq = 1;
 
   function reset() {
@@ -16,6 +17,64 @@ window.TransitSim.Feedback = (() => {
     transferCount = 0;
     lastFeedTime = new Map();
     lastEvalAtSim = 0;
+    lastLiveWaitAvg = 0;
+  }
+
+  function serialize() {
+    return {
+      waitSamples: waitSamples.slice(-MAX_SAMPLES),
+      loadSamples: loadSamples.slice(-MAX_SAMPLES),
+      transferCount,
+      feedSeq
+    };
+  }
+
+  function restore(data) {
+    reset();
+    if (!data || typeof data !== 'object') return;
+    if (Array.isArray(data.waitSamples)) {
+      waitSamples = data.waitSamples
+        .map((v) => Number(v))
+        .filter((v) => Number.isFinite(v))
+        .map((v) => Math.max(0, Math.min(120, v)))
+        .slice(-MAX_SAMPLES);
+    }
+    if (Array.isArray(data.loadSamples)) {
+      loadSamples = data.loadSamples
+        .map((v) => Number(v))
+        .filter((v) => Number.isFinite(v))
+        .map((v) => Math.max(0, Math.min(1.5, v)))
+        .slice(-MAX_SAMPLES);
+    }
+    if (Number.isFinite(data.transferCount) && data.transferCount >= 0) {
+      transferCount = Math.floor(data.transferCount);
+    }
+    if (Number.isFinite(data.feedSeq) && data.feedSeq >= 1) {
+      feedSeq = Math.floor(data.feedSeq);
+    }
+  }
+
+  function computeLiveWaitAvg(stations, dayMinutes) {
+    if (!Array.isArray(stations) || !Number.isFinite(dayMinutes)) return 0;
+    let sum = 0;
+    let count = 0;
+    for (const st of stations) {
+      if (!st || !Array.isArray(st.waiting)) continue;
+      for (const pax of st.waiting) {
+        if (!pax || !Number.isFinite(pax.spawnAtMin)) continue;
+        let waitMin = dayMinutes - pax.spawnAtMin;
+        if (waitMin < 0) waitMin += 1440;
+        const clamped = Math.max(0, Math.min(120, waitMin));
+        sum += clamped;
+        count++;
+      }
+    }
+    return count > 0 ? sum / count : 0;
+  }
+
+  function updateLiveWaits(stations, dayMinutes) {
+    lastLiveWaitAvg = computeLiveWaitAvg(stations, dayMinutes);
+    return lastLiveWaitAvg;
   }
 
   function formatGameTime(day, dayMinutes) {
@@ -79,9 +138,13 @@ window.TransitSim.Feedback = (() => {
   }
 
   function getMetrics(state) {
-    const avgWaitMin = waitSamples.length
+    const sampleAvgWait = waitSamples.length
       ? waitSamples.reduce((s, v) => s + v, 0) / waitSamples.length
       : 0;
+    const liveWaitAvg = (state && Array.isArray(state.stations) && Number.isFinite(state.dayMinutes))
+      ? computeLiveWaitAvg(state.stations, state.dayMinutes)
+      : lastLiveWaitAvg;
+    const avgWaitMin = Math.max(sampleAvgWait, liveWaitAvg);
     const avgLoadPct = loadSamples.length
       ? Math.round((loadSamples.reduce((s, v) => s + v, 0) / loadSamples.length) * 100)
       : 0;
@@ -149,6 +212,9 @@ window.TransitSim.Feedback = (() => {
 
   return {
     reset,
+    serialize,
+    restore,
+    updateLiveWaits,
     recordBoarding,
     recordCrowding,
     recordLowCondition,

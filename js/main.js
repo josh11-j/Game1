@@ -8,8 +8,41 @@ window.TransitSim = window.TransitSim || {};
   let lastRenderTime = 0;
   let hudAccumulator = 0;
   let autoSaveAccumulator = 0;
+  let missionToastCooldown = 0;
   let cityLoadGen = 0;
   let powerMode = 'normal';
+  let dockMode = 'auto';
+
+  function applyDockMode(mode, notify = false) {
+    dockMode = Storage.setDockMode ? Storage.setDockMode(mode) : mode;
+    document.body.classList.toggle('dock-compact', dockMode === 'compact');
+    document.body.classList.toggle('dock-expanded', dockMode === 'expanded');
+    closeDockSubpicker();
+    if (notify) {
+      const label = dockMode === 'compact' ? '精簡 3 鍵模式' : dockMode === 'expanded' ? '展開全部圖標' : '自動依螢幕寬度';
+      UI.showAlert(`底部工具列已切換為：${label}`);
+    }
+  }
+
+  function closeDockSubpicker() {
+    const sub = document.getElementById('dock-subpicker');
+    if (sub) sub.classList.add('hidden');
+  }
+
+  function toggleDockSubpicker(group) {
+    const sub = document.getElementById('dock-subpicker');
+    if (!sub) return;
+    const targetPanel = sub.querySelector(`[data-subpanel="${group}"]`);
+    const isAlreadyOpen = !sub.classList.contains('hidden') && targetPanel && !targetPanel.classList.contains('hidden');
+    if (isAlreadyOpen) {
+      sub.classList.add('hidden');
+      return;
+    }
+    sub.querySelectorAll('.subpicker-panel').forEach((p) => {
+      p.classList.toggle('hidden', p.dataset.subpanel !== group);
+    });
+    sub.classList.remove('hidden');
+  }
 
   function applyPowerMode(mode, notify = false) {
     powerMode = Storage.setPowerMode(mode);
@@ -69,11 +102,13 @@ window.TransitSim = window.TransitSim || {};
   }
 
   function openSavePanelUI() {
+    closeDockSubpicker();
     if (Simulation.state.city) {
       Simulation.saveCurrentGame();
     }
     UI.showSavePanel({
       powerMode,
+      dockMode,
       onSaveNow: () => {
         if (!Simulation.state.city) return UI.showAlert('尚未開始遊戲');
         Simulation.saveCurrentGame();
@@ -81,14 +116,17 @@ window.TransitSim = window.TransitSim || {};
       },
       onExport: exportCurrentSave,
       onImportClick: triggerImportSaveFile,
-      onTogglePower: (mode) => applyPowerMode(mode, true)
+      onTogglePower: (mode) => applyPowerMode(mode, true),
+      onToggleDockMode: (mode) => applyDockMode(mode, true)
     });
   }
 
   function resetViewState() {
+    closeDockSubpicker();
     const vs = Renderer.viewState;
     vs.tool = 'inspect';
     vs.draftStationIds = [];
+    vs.draftTurnaroundId = null;
     vs.selectedStationId = null;
     vs.selectedDepotId = null;
     vs.selectedLineId = null;
@@ -100,6 +138,7 @@ window.TransitSim = window.TransitSim || {};
     vs.hoverRealStopId = null;
     vs.hoverLngLat = null;
     vs.draggingHandle = null;
+    vs.draggingStation = null;
     UI.setActiveTool('inspect');
   }
 
@@ -241,6 +280,7 @@ window.TransitSim = window.TransitSim || {};
         }
         safePaint(id, 'text-halo-color', '#0D1118');
         safePaint(id, 'text-halo-width', 1.3);
+        safePaint(id, 'icon-opacity', 0.45);
       }
     }
   }
@@ -392,7 +432,7 @@ window.TransitSim = window.TransitSim || {};
 
   async function resumeSavedGame(explicitSave = null) {
     const save = explicitSave || (Storage.loadGameAsync ? await Storage.loadGameAsync() : Storage.loadGame());
-    if (!save || !save.city) return;
+    if (!save || !save.city) return false;
 
     const gen = ++cityLoadGen;
     UI.showGameHud();
@@ -432,10 +472,10 @@ window.TransitSim = window.TransitSim || {};
       if (save.city.id === 'taipei' && window.location.protocol.startsWith('http') && savedTileKeys.length >= 400) {
         try {
           const res = await fetch('data/taipei_full_test.json');
-          if (gen !== cityLoadGen) return;
+          if (gen !== cityLoadGen) return false;
           if (res.ok) {
             const bundle = await res.json();
-            if (gen !== cityLoadGen) return;
+            if (gen !== cityLoadGen) return false;
             const inBundleKeys = [];
             const extraKeys = [];
             for (const key of savedTileKeys) {
@@ -449,19 +489,19 @@ window.TransitSim = window.TransitSim || {};
             Simulation.applyFullTestBundle(bundle, 12, { buildStations: false, unlockedTileKeys: inBundleKeys });
             if (extraKeys.length > 0) {
               const ok = await loadTileKeysInChunks(extraKeys);
-              if (!ok || gen !== cityLoadGen) return;
+              if (!ok || gen !== cityLoadGen) return false;
             }
             bundleLoaded = true;
           }
         } catch {
-          if (gen !== cityLoadGen) return;
+          if (gen !== cityLoadGen) return false;
           // Fall through to parallel chunked tile loading
         }
       }
 
       if (!bundleLoaded) {
         const ok = await loadTileKeysInChunks(savedTileKeys);
-        if (!ok || gen !== cityLoadGen) return;
+        if (!ok || gen !== cityLoadGen) return false;
       }
 
       Simulation.state.money = save.money;
@@ -557,10 +597,14 @@ window.TransitSim = window.TransitSim || {};
       }
 
       Simulation.recomputeReachability();
+      if (save.feedback && window.TransitSim.Feedback && typeof window.TransitSim.Feedback.restore === 'function') {
+        window.TransitSim.Feedback.restore(save.feedback);
+      }
       refreshFog();
       refreshOneWayLayer();
       UI.updateHud(Simulation.state);
       UI.showAlert(`已讀取 ${save.city.name} 存檔`);
+      return true;
     } finally {
       if (gen === cityLoadGen) UI.setLoading(false);
     }
@@ -638,6 +682,7 @@ window.TransitSim = window.TransitSim || {};
   }
 
   function openDepotInspectorUI(depot) {
+    closeDockSubpicker();
     Renderer.viewState.selectedDepotId = depot.id;
     UI.showDepotInspector(depot, () => {
       Renderer.viewState.selectedDepotId = null;
@@ -652,6 +697,7 @@ window.TransitSim = window.TransitSim || {};
   }
 
   function openGarageUI() {
+    closeDockSubpicker();
     Renderer.viewState.previewLineId = null;
     UI.showGaragePanel({
       onStartPlaceDepot: (type) => {
@@ -664,6 +710,7 @@ window.TransitSim = window.TransitSim || {};
   }
 
   function openLineInspectorUI(line) {
+    closeDockSubpicker();
     Renderer.viewState.previewLineId = null;
     Renderer.viewState.selectedLineId = line.id;
     const isAddingStops = Renderer.viewState.tool === 'append-line-stop' && Renderer.viewState.appendLineId === line.id;
@@ -698,6 +745,7 @@ window.TransitSim = window.TransitSim || {};
   }
 
   function openRoutesOverviewUI() {
+    closeDockSubpicker();
     UI.showRoutesOverview({
       onPreview: (ln) => openRoutePreviewUI(ln),
       onManage: (ln) => openLineInspectorUI(ln)
@@ -713,6 +761,7 @@ window.TransitSim = window.TransitSim || {};
   }
 
   function openFinanceUI() {
+    closeDockSubpicker();
     UI.showFinancePanel({
       onInspectLine: (ln) => openRoutePreviewUI(ln)
     });
@@ -724,6 +773,7 @@ window.TransitSim = window.TransitSim || {};
     let pointerDownPos = null;
     let isDraggingHandle = false;
     let isDraggingStation = false;
+    let dragHandleStart = null;
     let dragStationStart = null;
     let dragPrevVias = null;
     let lastDragRouteTime = 0;
@@ -753,6 +803,7 @@ window.TransitSim = window.TransitSim || {};
       if (!isDraggingHandle && !viewState.draggingHandle && !isDraggingStation && !viewState.draggingStation) return;
       isDraggingHandle = false;
       isDraggingStation = false;
+      dragHandleStart = null;
       dragStationStart = null;
       dragPrevVias = null;
       viewState.draggingHandle = null;
@@ -809,6 +860,7 @@ window.TransitSim = window.TransitSim || {};
       if (handle) {
         isDraggingHandle = true;
         pointerDownPos = null;
+        dragHandleStart = { x, y };
         viewState.draggingHandle = handle;
         const ln = Simulation.state.lines.find((l) => l.id === handle.lineId);
         dragPrevVias = ln && ln.segmentVias && ln.segmentVias[handle.segIdx]
@@ -881,7 +933,7 @@ window.TransitSim = window.TransitSim || {};
     });
 
     mapCanvas.addEventListener('pointermove', (e) => {
-      if (isDraggingHandle) return;
+      if (isDraggingHandle || isDraggingStation) return;
       const { x, y } = getCanvasXY(e);
 
       // Hover feedback for real stops & 250m transfer radius preview
@@ -938,18 +990,24 @@ window.TransitSim = window.TransitSim || {};
       }
       if (isDraggingHandle) {
         let draggedLineId = null;
+        let didDragHandle = false;
         if (viewState.draggingHandle) {
-          draggedLineId = viewState.draggingHandle.lineId;
-          applyHandleDragAt(e.clientX, e.clientY);
-          Simulation.pushUndo({
-            type: 'setSegmentVia',
-            lineId: draggedLineId,
-            segIdx: viewState.draggingHandle.segIdx,
-            prevVias: dragPrevVias || []
-          });
+          const { x, y } = getCanvasXY(e);
+          const moved = dragHandleStart ? Math.hypot(x - dragHandleStart.x, y - dragHandleStart.y) : 0;
+          if (moved > 4) {
+            didDragHandle = true;
+            draggedLineId = viewState.draggingHandle.lineId;
+            applyHandleDragAt(e.clientX, e.clientY);
+            Simulation.pushUndo({
+              type: 'setSegmentVia',
+              lineId: draggedLineId,
+              segIdx: viewState.draggingHandle.segIdx,
+              prevVias: dragPrevVias || []
+            });
+          }
         }
         cancelHandleDrag();
-        if (draggedLineId && viewState.selectedLineId === draggedLineId && !viewState.previewLineId) {
+        if (didDragHandle && draggedLineId && viewState.selectedLineId === draggedLineId && !viewState.previewLineId) {
           const insp = document.getElementById('inspector-panel');
           if (insp && !insp.classList.contains('hidden')) {
             const line = Simulation.state.lines.find((l) => l.id === draggedLineId);
@@ -969,6 +1027,7 @@ window.TransitSim = window.TransitSim || {};
   }
 
   function handleMapTap(x, y) {
+    closeDockSubpicker();
     const { viewState } = Renderer;
     const { state } = Simulation;
     const lngLat = map.unproject([x, y]);
@@ -1215,7 +1274,8 @@ window.TransitSim = window.TransitSim || {};
   function toggleDemandOverlay() {
     const { viewState } = Renderer;
     viewState.showDemand = !viewState.showDemand;
-    document.getElementById('btn-toggle-demand').classList.toggle('toggle-on', viewState.showDemand);
+    const dockDemand = document.getElementById('btn-toggle-demand');
+    if (dockDemand) dockDemand.classList.toggle('toggle-on', viewState.showDemand);
     document.getElementById('btn-hud-demand').classList.toggle('toggle-on', viewState.showDemand);
     document.getElementById('demand-legend').classList.toggle('hidden', !viewState.showDemand);
     if (!viewState.showDemand) viewState.selectedDemandId = null;
@@ -1228,6 +1288,7 @@ window.TransitSim = window.TransitSim || {};
       return;
     }
 
+    closeDockSubpicker();
     viewState.tool = tool;
     viewState.draftStationIds = [];
     viewState.draftTurnaroundId = null;
@@ -1264,11 +1325,17 @@ window.TransitSim = window.TransitSim || {};
       btn.onclick = () => setTool(btn.dataset.tool);
     });
 
+    const stopGroupBtn = document.getElementById('btn-dock-group-stop');
+    if (stopGroupBtn) stopGroupBtn.onclick = () => toggleDockSubpicker('stop');
+    const lineGroupBtn = document.getElementById('btn-dock-group-line');
+    if (lineGroupBtn) lineGroupBtn.onclick = () => toggleDockSubpicker('line');
+
     document.querySelectorAll('.speed-btn').forEach((btn) => {
       btn.onclick = () => setSimSpeed(btn.dataset.speed);
     });
 
     const closeCurrentToolOrPanel = () => {
+      closeDockSubpicker();
       Renderer.viewState.selectedLineId = null;
       Renderer.viewState.previewLineId = null;
       Renderer.viewState.selectedStationId = null;
@@ -1296,6 +1363,7 @@ window.TransitSim = window.TransitSim || {};
     const fbBtn = document.getElementById('btn-feedback');
     if (fbBtn) {
       fbBtn.onclick = () => {
+        closeDockSubpicker();
         Renderer.viewState.previewLineId = null;
         UI.showFeedbackPanel();
       };
@@ -1303,11 +1371,13 @@ window.TransitSim = window.TransitSim || {};
     const scBtn = document.getElementById('btn-shortcuts');
     if (scBtn) {
       scBtn.onclick = () => {
+        closeDockSubpicker();
         Renderer.viewState.previewLineId = null;
         UI.showShortcutsPanel();
       };
     }
     document.getElementById('btn-missions').onclick = () => {
+      closeDockSubpicker();
       Renderer.viewState.previewLineId = null;
       UI.showMissionsPanel();
     };
@@ -1361,8 +1431,8 @@ window.TransitSim = window.TransitSim || {};
           else if (action === 'routes') openRoutesOverviewUI();
           else if (action === 'garage') openGarageUI();
           else if (action === 'finance') openFinanceUI();
-          else if (action === 'missions') { Renderer.viewState.previewLineId = null; UI.showMissionsPanel(); }
-          else if (action === 'feedback') { Renderer.viewState.previewLineId = null; UI.showFeedbackPanel(); }
+          else if (action === 'missions') { closeDockSubpicker(); Renderer.viewState.previewLineId = null; UI.showMissionsPanel(); }
+          else if (action === 'feedback') { closeDockSubpicker(); Renderer.viewState.previewLineId = null; UI.showFeedbackPanel(); }
           else if (action === 'sandbox') {
             const enabled = Simulation.toggleSandboxMode();
             UI.updateHud(Simulation.state);
@@ -1392,9 +1462,11 @@ window.TransitSim = window.TransitSim || {};
             UI.showAlert(`匯入失敗：${parsed.error}`);
             return;
           }
-          Storage.saveGame(parsed.save);
-          await resumeSavedGame(parsed.save);
-          UI.showAlert(`📥 已匯入「${parsed.save.city.name}」存檔進度`);
+          const ok = await resumeSavedGame(parsed.save);
+          if (ok === true) {
+            Storage.saveGame(parsed.save);
+            UI.showAlert(`📥 已匯入「${parsed.save.city.name}」存檔進度`);
+          }
         } catch {
           UI.showAlert('無法讀取選取的存檔檔案');
         }
@@ -1456,16 +1528,15 @@ window.TransitSim = window.TransitSim || {};
       if (key === 'b') { setTool(e.shiftKey ? 'draw-bus-line' : 'place-bus-stop'); return; }
       if (key === 't') { setTool(e.shiftKey ? 'draw-tram-line' : 'place-tram-stop'); return; }
       if (key === 'm') { setTool(e.shiftKey ? 'draw-metro-line' : 'place-metro-stop'); return; }
-      if (key === 'x') { setTool('unlock-mode'); return; }
 
       if (key === 'd') { toggleDemandOverlay(); return; }
       if (key === 'u') { toggleUnderground(); return; }
       if (key === 'g') { openGarageUI(); return; }
       if (key === 'r') { openRoutesOverviewUI(); return; }
       if (key === 'f') { openFinanceUI(); return; }
-      if (key === 'e') { Renderer.viewState.previewLineId = null; UI.showFeedbackPanel(); return; }
-      if (key === 'v') { Renderer.viewState.previewLineId = null; UI.showMissionsPanel(); return; }
-      if (key === 'h' || e.key === '?') { Renderer.viewState.previewLineId = null; UI.showShortcutsPanel(); }
+      if (key === 'e') { closeDockSubpicker(); Renderer.viewState.previewLineId = null; UI.showFeedbackPanel(); return; }
+      if (key === 'v') { closeDockSubpicker(); Renderer.viewState.previewLineId = null; UI.showMissionsPanel(); return; }
+      if (key === 'h' || e.key === '?') { closeDockSubpicker(); Renderer.viewState.previewLineId = null; UI.showShortcutsPanel(); }
     });
 
     document.getElementById('btn-switch-city').onclick = () => {
@@ -1486,9 +1557,12 @@ window.TransitSim = window.TransitSim || {};
         Renderer.render(Simulation.state, dt);
       }
 
-      if (Simulation.state.pendingMissionToasts.length > 0) {
+      if (missionToastCooldown > 0) {
+        missionToastCooldown = Math.max(0, missionToastCooldown - dt);
+      } else if (Simulation.state.pendingMissionToasts.length > 0) {
         const m = Simulation.state.pendingMissionToasts.shift();
         UI.showAlert(`🏆 達成任務「${m.title}」！獲得補助 +$${m.reward.toLocaleString()}`);
+        missionToastCooldown = 2.8;
       }
 
       hudAccumulator += dt;
@@ -1516,6 +1590,7 @@ window.TransitSim = window.TransitSim || {};
     }
     UI.cacheDom();
     applyPowerMode(Storage.getPowerMode(), false);
+    applyDockMode(Storage.getDockMode ? Storage.getDockMode() : 'auto', false);
     bindGlobalControls();
     UI.renderCityPicker(startNewCity, () => resumeSavedGame(), triggerImportSaveFile);
     requestAnimationFrame(gameLoop);

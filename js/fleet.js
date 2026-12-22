@@ -125,7 +125,12 @@ window.TransitSim.Fleet = (() => {
   }
 
   function computeLineCrowding(state, line) {
-    const activeVehicles = (state.vehicles || []).filter((v) => v.lineId === line.id && v.status !== 'parked');
+    const activeVehicles = (state.vehicles || []).filter((v) => {
+      if (v.lineId !== line.id || v.status === 'parked') return false;
+      if (v.status === 'pulling-in') return false;
+      if (v.status === 'pulling-out' && v.deadhead && v.deadhead.launchDelay > 0) return false;
+      return true;
+    });
     let totalPax = 0;
     let totalCap = 0;
     for (const v of activeVehicles) {

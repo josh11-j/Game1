@@ -268,8 +268,9 @@ window.TransitSim.Simulation = (() => {
         if (Array.isArray(dp.connectors)) {
           for (const c of dp.connectors) {
             if (c.stationId === st.id) {
-              c.polyline = [[dp.lng, dp.lat], [st.lng, st.lat]];
-              c.meters = window.TransitSim.Router.haversineMeters(dp.lat, dp.lng, st.lat, st.lng);
+              const geom = window.TransitSim.Depot.buildConnectorGeometry(state, dp, st);
+              c.polyline = geom.polyline;
+              c.totalMeters = geom.totalMeters;
             }
           }
         }
@@ -425,7 +426,7 @@ window.TransitSim.Simulation = (() => {
   function deleteDepot(depotId) {
     const hasVehicles = state.vehicles.some((v) => v.depotId === depotId);
     if (hasVehicles) {
-      return { ok: false, error: '此場站仍有歸屬車輛，請先出售車輛後再拆除' };
+      return { ok: false, error: '此場站仍有歸屬車輛，請先出售或調配車輛至其他場站後再拆除' };
     }
     const idx = state.depots.findIndex((d) => d.id === depotId);
     if (idx === -1) return { ok: false, error: '找不到場站' };
@@ -484,6 +485,12 @@ window.TransitSim.Simulation = (() => {
       return { ok: false, error: '請先解鎖該區塊，才能將站點搬遷至此處' };
     }
 
+    const movedMeters = window.TransitSim.Router.haversineMeters(st.lat, st.lng, newLat, newLng);
+    const sameRealStop = (snapRealStopId || null) === (st.realStopId || null);
+    if (movedMeters < 5 && sameRealStop) {
+      return { ok: true, noChange: true, station: st, cost: 0 };
+    }
+
     const rawCost = getStationCost(st.type);
     const cost = state.sandboxMode ? 0 : rawCost;
     if (!state.sandboxMode && state.money < cost) {
@@ -531,8 +538,9 @@ window.TransitSim.Simulation = (() => {
       if (Array.isArray(dp.connectors)) {
         for (const c of dp.connectors) {
           if (c.stationId === st.id) {
-            c.polyline = [[dp.lng, dp.lat], [st.lng, st.lat]];
-            c.meters = window.TransitSim.Router.haversineMeters(dp.lat, dp.lng, st.lat, st.lng);
+            const geom = window.TransitSim.Depot.buildConnectorGeometry(state, dp, st);
+            c.polyline = geom.polyline;
+            c.totalMeters = geom.totalMeters;
           }
         }
       }
@@ -718,7 +726,18 @@ window.TransitSim.Simulation = (() => {
         v.passengers = v.passengers.filter((p) => p.destStationId !== removedId);
       }
     }
-    line.segmentVias = Array.from({ length: line.stationIds.length - 1 }, () => []);
+    const prevSegCount = Math.max(0, line.stationIds.length); // length before splice was stationIds.length + 1
+    const nextVias = Array.from({ length: prevSegCount }, (_, i) =>
+      (Array.isArray(line.segmentVias) && Array.isArray(line.segmentVias[i])) ? line.segmentVias[i] : []
+    );
+    if (stopIndex === 0) {
+      nextVias.splice(0, 1);
+    } else if (stopIndex === prevSegCount) {
+      nextVias.splice(prevSegCount - 1, 1);
+    } else {
+      nextVias.splice(stopIndex - 1, 2, []);
+    }
+    line.segmentVias = nextVias;
     recomputeLineGeometry(line);
     recomputeReachability();
     return { ok: true };
@@ -738,7 +757,18 @@ window.TransitSim.Simulation = (() => {
     const prevGeometry = line.geometry;
     const prevMeters = prevGeometry ? prevGeometry.totalMeters : 0;
     line.stationIds.splice(idx, 0, stationId);
-    line.segmentVias = Array.from({ length: line.stationIds.length - 1 }, () => []);
+    const prevSegCount = Math.max(0, prevStationIds.length - 1);
+    const nextVias = Array.from({ length: prevSegCount }, (_, i) =>
+      (prevSegmentVias && Array.isArray(prevSegmentVias[i])) ? prevSegmentVias[i].map((v) => ({ ...v })) : []
+    );
+    if (idx === 0) {
+      nextVias.splice(0, 0, []);
+    } else if (idx >= prevStationIds.length) {
+      nextVias.splice(nextVias.length, 0, []);
+    } else {
+      nextVias.splice(idx - 1, 1, [], []);
+    }
+    line.segmentVias = nextVias;
     recomputeLineGeometry(line);
     const addedMeters = Math.max(0, (line.geometry ? line.geometry.totalMeters : 0) - prevMeters);
     const infraCost = calcInfraCost(line.type, addedMeters);
@@ -972,7 +1002,9 @@ window.TransitSim.Simulation = (() => {
       return { ok: false, error: `資金不足（提前清償需 $${loan.remainingPrincipal.toLocaleString()}）` };
     }
     if (!state.sandboxMode) {
-      state.money -= loan.remainingPrincipal;
+      const payoff = loan.remainingPrincipal;
+      state.money -= payoff;
+      state.finance.today.loanRepayment = (state.finance.today.loanRepayment || 0) + payoff;
     }
     state.loans.splice(idx, 1);
     return { ok: true };
@@ -1162,7 +1194,18 @@ window.TransitSim.Simulation = (() => {
       } else {
         const line = vehicle.lineId ? state.lines.find((l) => l.id === vehicle.lineId) : null;
         if (line && line.stationIds.length > 0) {
-          origin = state.stations.find((s) => s.id === line.stationIds[0]) || null;
+          let nearest = null;
+          let bestDist = Infinity;
+          for (const sid of line.stationIds) {
+            const st = state.stations.find((s) => s.id === sid);
+            if (!st) continue;
+            const d = window.TransitSim.Router.haversineMeters(vehicle.lat, vehicle.lng, st.lat, st.lng);
+            if (d < bestDist) {
+              bestDist = d;
+              nearest = st;
+            }
+          }
+          origin = nearest;
         }
       }
     }
@@ -1243,14 +1286,12 @@ window.TransitSim.Simulation = (() => {
     if (preferredModelId) {
       const pref = state.vehicles.find((v) => v.status === 'parked' && !v.lineId && v.type === line.type && v.modelId === preferredModelId && canReach(v));
       if (pref) return pref;
+      const prefUnreachable = state.vehicles.find((v) => v.status === 'parked' && !v.lineId && v.type === line.type && v.modelId === preferredModelId);
+      if (prefUnreachable) return { __unreachablePreferred: true };
     }
     const anyReach = state.vehicles.find((v) => v.status === 'parked' && !v.lineId && v.type === line.type && canReach(v));
     if (anyReach) return anyReach;
     // Return any idle vehicle so startPullOut reports the exact connectivity error
-    if (preferredModelId) {
-      const pref = state.vehicles.find((v) => v.status === 'parked' && !v.lineId && v.type === line.type && v.modelId === preferredModelId);
-      if (pref) return pref;
-    }
     return state.vehicles.find((v) => v.status === 'parked' && !v.lineId && v.type === line.type) || null;
   }
 
@@ -1267,6 +1308,9 @@ window.TransitSim.Simulation = (() => {
       }
     }
     const idle = findReachableIdleVehicle(line, preferredModelId);
+    if (idle && idle.__unreachablePreferred) {
+      return { ok: false, error: '所選車型目前位於未連通場站，請先鋪設聯絡軌或改選其他車型' };
+    }
     if (!idle) {
       const label = line.type === 'metro' ? '地鐵' : line.type === 'tram' ? '輕軌' : '公車';
       return {
@@ -1363,6 +1407,11 @@ window.TransitSim.Simulation = (() => {
       syncLineScheduleNow(lineId);
     } else {
       sched.enabled = false;
+      for (const v of state.vehicles) {
+        if (v.status === 'parked' && v.scheduledStandbyLineId === lineId) {
+          v.scheduledStandbyLineId = null;
+        }
+      }
     }
     return sched.enabled;
   }
@@ -1411,10 +1460,13 @@ window.TransitSim.Simulation = (() => {
     const active = state.vehicles.filter((v) => v.lineId === lineId && v.status === 'in-service' && !v.pendingRecall);
     if (active.length === 0) return { ok: false, error: '此路線目前沒有線上營運車輛' };
     const total = line.geometry.totalMeters;
+    const returnTotal = line.geometry.returnGeom ? line.geometry.returnGeom.totalMeters : total;
     const isOneWayLoop = isLoopLine(line) && line.type !== 'metro';
     for (let i = 0; i < active.length; i++) {
-      active[i].progressMeters = (i / active.length) * total;
-      active[i].direction = isOneWayLoop ? 1 : (i % 2 === 0 ? 1 : -1);
+      const dir = isOneWayLoop ? 1 : (i % 2 === 0 ? 1 : -1);
+      const len = (dir === -1 && line.geometry.returnGeom) ? returnTotal : total;
+      active[i].direction = dir;
+      active[i].progressMeters = (i / active.length) * len;
       active[i].dwellTimer = 0;
       active[i].lastStationIdx = -1;
     }
@@ -1814,7 +1866,7 @@ window.TransitSim.Simulation = (() => {
 
       if (v.condition === undefined) v.condition = 100;
       const condFactor = v.condition < 40 ? 0.78 : 1.0;
-      if (v.condition < 35 && Feedback) {
+      if (v.condition < 40 && Feedback) {
         Feedback.recordLowCondition(model.name, line.name, state);
       }
 
@@ -2002,6 +2054,9 @@ window.TransitSim.Simulation = (() => {
     state.cityStats.modeSharePct = modeSharePct;
 
     if (window.TransitSim.Feedback) {
+      if (window.TransitSim.Feedback.updateLiveWaits) {
+        window.TransitSim.Feedback.updateLiveWaits(state.stations, state.dayMinutes);
+      }
       window.TransitSim.Feedback.evaluate(state, true);
     } else {
       const crowdedCount = state.stations.filter((s) => s.waiting.length > 45).length;
@@ -2096,7 +2151,8 @@ window.TransitSim.Simulation = (() => {
     const record = (line, targetId) => {
       const myIdx = line.stationIds.indexOf(stationId);
       const tgtIdx = line.stationIds.indexOf(targetId);
-      const dir = (tgtIdx !== -1 && tgtIdx < myIdx) ? -1 : 1;
+      const isOneWayLoop = isLoopLine(line) && line.type !== 'metro';
+      const dir = isOneWayLoop ? 1 : ((tgtIdx !== -1 && tgtIdx < myIdx) ? -1 : 1);
       const terminalId = dir === 1 ? line.stationIds[line.stationIds.length - 1] : line.stationIds[0];
       const dirLabel = getLineDirectionLabel(line, dir, myIdx);
       const key = `${line.id}|${dirLabel}`;
@@ -2314,6 +2370,7 @@ window.TransitSim.Simulation = (() => {
       finance: state.finance,
       loans: state.loans,
       completedMissions: state.completedMissions,
+      feedback: window.TransitSim.Feedback && window.TransitSim.Feedback.serialize ? window.TransitSim.Feedback.serialize() : null,
       day: state.day,
       dayMinutes: state.dayMinutes,
       garageBus: fleet.busIdle,

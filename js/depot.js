@@ -199,8 +199,9 @@ window.TransitSim.Depot = (() => {
 
   function getDeadheadPath(state, depot, station) {
     if (!depot || !station) return null;
+    const isTempOrigin = typeof station.id === 'string' && station.id.startsWith('tmp_');
     const cacheKey = `${depot.id}->${station.id}`;
-    if (pathCache.has(cacheKey)) {
+    if (!isTempOrigin && pathCache.has(cacheKey)) {
       return pathCache.get(cacheKey);
     }
 
@@ -226,7 +227,7 @@ window.TransitSim.Depot = (() => {
       result = findRailPathFromConnectors(state, depot, station.id);
     }
 
-    if (result) {
+    if (result && !isTempOrigin) {
       pathCache.set(cacheKey, result);
     }
     return result;

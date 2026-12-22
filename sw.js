@@ -1,4 +1,4 @@
-const APP_CACHE = 'transit-sim-v58';
+const APP_CACHE = 'transit-sim-v60';
 const TILE_CACHE = 'transit-map-tiles-v9';
 
 const APP_SHELL = [

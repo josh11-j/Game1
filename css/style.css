@@ -147,6 +147,11 @@ html, body, #app {
   to { opacity: 1; transform: translateY(0) scale(1); }
 }
 
+@keyframes subpickerIn {
+  from { opacity: 0; transform: translateX(-50%) translateY(8px) scale(0.98); }
+  to { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); }
+}
+
 .hidden {
   display: none !important;
 }
@@ -167,7 +172,7 @@ html, body, #app {
 }
 
 .mobile-only {
-  display: none;
+  display: none !important;
 }
 
 .modal-header-actions {
@@ -945,25 +950,114 @@ button:disabled {
   .period-badge { display: none; }
 }
 
+.dock-compact-only {
+  display: none;
+}
+
+#dock-subpicker {
+  position: fixed;
+  bottom: calc(max(12px, env(safe-area-inset-bottom)) + 70px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 25;
+  border-radius: 20px;
+  padding: 6px;
+  background: var(--glass-bg-strong);
+  animation: subpickerIn 140ms var(--ease);
+}
+
+.subpicker-panel {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.subpicker-btn {
+  min-width: 78px;
+  min-height: 48px;
+  padding: 6px 10px;
+  flex-shrink: 0;
+}
+
+body.dock-compact .dock-expanded-only {
+  display: none !important;
+}
+
+body.dock-compact .dock-compact-only {
+  display: flex !important;
+}
+
+body.dock-compact #bottom-dock .tool-btn {
+  min-width: 84px;
+}
+
+body.dock-expanded .dock-compact-only {
+  display: none !important;
+}
+
+body.dock-expanded .dock-expanded-only {
+  display: flex !important;
+}
+
+/* Dark glass MapLibre attribution control */
+.maplibregl-ctrl-attrib {
+  background: rgba(15, 23, 42, 0.75) !important;
+  color: #94a3b8 !important;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+}
+.maplibregl-ctrl-attrib a {
+  color: #cbd5e1 !important;
+}
+.maplibregl-ctrl-attrib-button {
+  filter: invert(0.85) hue-rotate(180deg);
+}
+
 @media (max-width: 768px) {
   #top-hud {
-    padding: 6px 8px;
-    gap: 5px;
+    padding: 5px 6px;
+    gap: 4px;
   }
   .mobile-collapse { display: none !important; }
-  .mobile-only { display: inline-flex; align-items: center; justify-content: center; }
-  .hud-time-wrap { font-size: 11px; }
-  .hud-stat { font-size: 11px; }
+  .mobile-only { display: inline-flex !important; align-items: center; justify-content: center; }
+  .hud-left, .hud-center { gap: 4px; }
+  .hud-right { flex-shrink: 0; overflow: visible; gap: 3px; }
+  #hud-city-name {
+    max-width: 58px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .hud-chip-btn { padding: 4px 6px; font-size: 11px; gap: 3px; }
+  .hud-time-wrap { font-size: 10px; gap: 3px; }
+  .hud-stat { font-size: 10px; line-height: 1.08; }
+  .hud-label { font-size: 9px; }
+  .hud-val { font-size: 12px; }
   .period-badge { display: none; }
-  .speed-btn { padding: 3px 5px; font-size: 11px; }
-  .hud-icon-btn { width: 32px; height: 32px; font-size: 14px; }
+  .speed-btn { padding: 2px 4px; font-size: 10px; }
+  .hud-icon-btn { width: 28px; height: 28px; font-size: 13px; }
+  #demand-legend {
+    top: calc(max(10px, env(safe-area-inset-top)) + 50px);
+    bottom: auto;
+  }
+  .maplibregl-ctrl-attrib {
+    margin-bottom: 66px !important;
+    font-size: 10px;
+    opacity: 0.72;
+  }
+  body:not(.dock-expanded) .dock-expanded-only {
+    display: none !important;
+  }
+  body:not(.dock-expanded) .dock-compact-only {
+    display: flex !important;
+  }
   #bottom-dock {
     bottom: max(10px, env(safe-area-inset-bottom));
-    left: max(8px, env(safe-area-inset-left));
-    right: max(8px, env(safe-area-inset-right));
-    transform: none;
-    max-width: none;
-    justify-content: flex-start;
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
+    max-width: calc(100vw - 16px);
+    justify-content: center;
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
     scrollbar-width: none;
@@ -971,7 +1065,7 @@ button:disabled {
     gap: 6px;
   }
   #bottom-dock::-webkit-scrollbar { display: none; }
-  .tool-btn { min-width: 58px; min-height: 48px; padding: 5px 8px; flex-shrink: 0; }
+  .tool-btn { min-width: 78px; min-height: 48px; padding: 5px 10px; flex-shrink: 0; }
   #inspector-panel {
     top: auto;
     bottom: calc(max(10px, env(safe-area-inset-bottom)) + 72px);
@@ -990,6 +1084,12 @@ button:disabled {
     flex-direction: column;
     align-items: stretch;
   }
+}
+
+@media (max-width: 420px) {
+  .speed-btn[data-speed="8"] { display: none; }
+  .hud-icon-btn { width: 26px; height: 26px; font-size: 12px; }
+  #hud-city-name { max-width: 48px; }
 }
 
 /* Route Preview Live Monitor & Feedback & Schedule */
